@@ -9,8 +9,10 @@ import { ListCard } from "@/components/Common/ListCard"
 import { PageHeader } from "@/components/Common/PageHeader"
 import { EmptyState, QueryState } from "@/components/Common/States"
 import { StatusBadge } from "@/components/Common/StatusBadge"
+import { noProjectsDescription } from "@/components/Projects/noProjects"
 import { ProjectFormDialog } from "@/components/Projects/ProjectFormDialog"
 import { Button } from "@/components/ui/button"
+import useAuth from "@/hooks/useAuth"
 import { joinMeta, matchesFilter } from "@/lib/format"
 import { projectsQuery } from "@/lib/queries"
 
@@ -32,6 +34,7 @@ export const Route = createFileRoute("/_layout/projects/")({
  * project (its inspections).
  */
 function ProjectsScreen() {
+  const { emailUnverified } = useAuth()
   const query = useQuery(projectsQuery())
   const [filter, setFilter] = useState("")
   const [creating, setCreating] = useState(false)
@@ -59,7 +62,7 @@ function ProjectsScreen() {
           <EmptyState
             icon={<FolderKanban />}
             title="No projects yet"
-            description="Create your first project to start logging inspections."
+            description={noProjectsDescription(emailUnverified)}
             action={newProjectButton}
           />
         }

@@ -79,6 +79,7 @@ from app.api.authz import (
     get_authorized_project,
     get_authorized_signoff_role,
     get_owned_template,
+    is_named_signer,
     require_project_member,
 )
 from app.api.deps import CurrentUser, SessionDep
@@ -845,7 +846,7 @@ def sign_itp_item(
     """In-app sign-off of one line for one of its required roles.
 
     A role with a signer email is signed only by the member signed in with
-    that email (any project role, so a client engineer invited as a viewer
+    that email, verified by Auth0 (any project role, so a client engineer invited as a viewer
     can sign); a role without one is signed by a project owner. External
     no-account links are increment 14 (``signoff.py``). Increment 14 adds the
     weather stamp and refreshes the sign-off pack in the background.
@@ -871,11 +872,13 @@ def sign_itp_item(
         gap = evidence_gap(item, state.shot_slots)
         raise conflict(f"This line needs {gap} before it can be signed")
     if role.signer_email:
-        if (current_user.email or "").casefold() != role.signer_email.casefold():
-            raise HTTPException(
-                status_code=403,
-                detail=f"Only {role.signer_email} can sign as {role.role_name}",
-            )
+        if not is_named_signer(
+            session, itp.project_id, current_user, role.signer_email
+        ):
+            detail = f"Only {role.signer_email} can sign as {role.role_name}"
+            if not current_user.email_verified:
+                detail += "; your email address is not verified yet"
+            raise HTTPException(status_code=403, detail=detail)
     elif member.role not in MANAGE_ROLES:
         raise HTTPException(
             status_code=403,

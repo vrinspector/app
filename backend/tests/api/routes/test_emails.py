@@ -54,6 +54,7 @@ def test_invite_sends_branded_email_and_logs_it(
         "role",
         "invited_by",
         "created_at",
+        "duplicate",
     }
 
     assert len(outbox.outbox) == 1

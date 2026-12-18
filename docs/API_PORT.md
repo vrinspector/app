@@ -430,13 +430,28 @@ returned.
 * Every object is reached through its project; non-members get **404** with
   the legacy `detail` strings (`Project not found`, `Inspection not found`,
   `Finding not found`, `Photo not found`, `Member not found`).
-* Membership matches on `project_members.user_sub` when set, otherwise on
-  the Auth0 email exactly as the legacy SQL did (`user_email`, case-
-  insensitive). The first time an email-matched member is seen with a
-  verified `sub`, the `sub` is recorded — so the identity anchor (Hard Rule 4 /
-  PowerSync precondition) fills in as people sign in, with no data migration.
+* **One account, one membership (increment 22).** Only
+  `project_members.user_sub` gives access. A row without one is an invitation
+  nobody has used: the first account signing in with that email
+  (case-insensitive) **and `email_verified: true`** claims it in one guarded
+  `UPDATE`; the row is then read again by `sub`, so the loser of a race gets
+  404. After that the email on the row matches nobody. Project list,
+  dashboard, every object, in-app signing and the sync rules all use this
+  one answer. `GET /users/me` (the app's first call after sign-in) links every
+  waiting invitation, so the offline copy does not lag behind.
+* A missing or non-boolean `email_verified` counts as not verified.
+  `GET /users/me` returns `email_verified` so the app can say why a project
+  is missing.
+* Duplicate memberships are reported, never merged: `GET
+  /projects/{id}/members` marks rows whose address is listed more than once
+  with `duplicate: true`, the API logs the row it did not link (ids only), and
+  the database refuses a second row for one account in a project
+  (`uq_project_members_sub`).
+* A sign-off role with a signer email is signed in the app only by an account
+  whose **verified** email it is, and not if that address belongs to another
+  account's membership of the project.
 * Attribution columns (`created_by`, `uploaded_by`, `signed_off_by`,
-  `resolved_by`, `invited_by`) always store the **verified** Auth0 email
+  `resolved_by`, `invited_by`) always store the email from the Auth0 token
   (falling back to `sub`), never the value the client sends — same as the
   drawings router's `uploaded_by`.
 

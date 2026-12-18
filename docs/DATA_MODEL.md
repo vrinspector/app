@@ -71,11 +71,12 @@ SPA's request/response fields (type and length are the rebuild's assumption);
 | public_id | UUID | rebuild |
 | project_id | INTEGER FK → projects ON DELETE CASCADE | verified (router join) |
 | user_email | VARCHAR(255) NOT NULL | **verified** — the deployed drawings router joins `project_members.user_email` |
-| user_sub | VARCHAR(255) NULL, indexed | rebuild — Auth0 `sub` anchor, filled as members sign in |
+| user_sub | VARCHAR(255) NULL, indexed | rebuild — Auth0 `sub` anchor, filled when the invited person first signs in with that address, verified; from then on the only thing that matches the membership (increment 22) |
 | role | VARCHAR(20) NOT NULL default `inspector` (`owner`/`inspector`/`viewer`) | contract |
 | invited_by | VARCHAR(255) | contract (assumed) |
 | created_at | TIMESTAMPTZ | legacy pattern |
 | unique (project_id, user_email) | | contract (one membership per email) |
+| unique (project_id, user_sub) where `user_sub` is set — `uq_project_members_sub`, migration `c3d8e5b1f472` | | rebuild — increment 22 (one membership per account; the migration stops and lists duplicates instead of merging them) |
 
 ### inspections
 

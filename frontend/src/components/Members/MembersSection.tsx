@@ -55,6 +55,9 @@ import { extractErrorMessage } from "@/utils"
  *
  *   GET  /projects/{id}/emails?email_type=member_invite   (owner)
  *   POST /projects/{id}/members/{member_id}/invite-email  → 202 (429 if just sent)
+ *
+ * Increment 22: an address listed twice is flagged by the API (`duplicate`)
+ * for an owner to sort out; nothing is merged.
  */
 
 const INVITE_ROLES = [
@@ -207,6 +210,15 @@ function MemberList({ projectId, members, canManage }: MemberListProps) {
                     : ""}
                   {member.invited_by ? ` · by ${member.invited_by}` : ""}
                 </p>
+                {member.duplicate ? (
+                  <p
+                    className="text-xs text-destructive"
+                    data-testid="member-duplicate"
+                  >
+                    This address is listed more than once. Only one entry can
+                    give access; remove the one that is wrong.
+                  </p>
+                ) : null}
                 {canManage && member.role !== "owner" ? (
                   <InviteEmailStatus row={latestInvite.get(member.id)} />
                 ) : null}

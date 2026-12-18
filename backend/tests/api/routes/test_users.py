@@ -15,6 +15,7 @@ def test_me_with_valid_token(client: TestClient, tenant: FakeTenant) -> None:
     assert body == {
         "sub": DEFAULT_SUB,
         "email": DEFAULT_EMAIL,
+        "email_verified": True,
         "name": DEFAULT_NAME,
         "picture": None,
         "permissions": [],
@@ -115,6 +116,8 @@ def test_me_email_from_namespaced_claim(client: TestClient, tenant: FakeTenant) 
     assert r.status_code == 200
     assert r.json()["email"] == "claim@example.com"
     assert r.json()["name"] == "Claim Name"
+    # The Action copied the address but not whether it is verified.
+    assert r.json()["email_verified"] is False
     assert tenant.userinfo_fetches == 0
 
 

@@ -1856,6 +1856,10 @@ export type MemberPublic = {
      * Created At
      */
     created_at: string;
+    /**
+     * Duplicate
+     */
+    duplicate?: boolean;
 };
 
 /**
@@ -3241,6 +3245,10 @@ export type UserPublic = {
      * Email
      */
     email?: string | null;
+    /**
+     * Email Verified
+     */
+    email_verified?: boolean;
     /**
      * Name
      */

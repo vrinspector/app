@@ -155,3 +155,50 @@ def test_http_get_json_returns_object(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(httpx, "get", fake_get)
     assert auth._http_get_json("https://unit.test/x") == {"keys": []}
+
+
+@pytest.mark.parametrize(
+    ("claims", "verified"),
+    [
+        ({"email": "a@x.com", "email_verified": True}, True),
+        ({"email": "a@x.com", "email_verified": False}, False),
+        ({"email": "a@x.com", "email_verified": "true"}, False),
+        ({"email": "a@x.com"}, False),
+        (
+            {
+                "https://vrinspector.com/email": "a@x.com",
+                "https://vrinspector.com/email_verified": True,
+            },
+            True,
+        ),
+        # Two claims that disagree are not a yes.
+        (
+            {
+                "email": "a@x.com",
+                "email_verified": True,
+                "https://vrinspector.com/email_verified": False,
+            },
+            False,
+        ),
+    ],
+)
+def test_email_is_verified_only_when_auth0_says_so(
+    tenant: FakeTenant, claims: dict[str, object], verified: bool
+) -> None:
+    user = auth.user_from_token(tenant.token(email=None, extra_claims=claims))
+    assert user.email == "a@x.com"
+    assert user.email_verified is verified
+    assert user.verified_email == ("a@x.com" if verified else None)
+
+
+@pytest.mark.parametrize(("flag", "verified"), [(True, True), (None, False)])
+def test_userinfo_email_carries_its_own_verified_flag(
+    tenant: FakeTenant, flag: bool | None, verified: bool
+) -> None:
+    tenant.userinfo = {"email": "info@example.com"}
+    if flag is not None:
+        tenant.userinfo["email_verified"] = flag
+    # A stray flag in the token says nothing about the address from /userinfo.
+    token = tenant.token(email=None, extra_claims={"email_verified": True})
+    user = auth.user_from_token(token)
+    assert (user.email, user.email_verified) == ("info@example.com", verified)

@@ -264,6 +264,23 @@ describe("projects list", () => {
     expect(api.listProjects).toHaveBeenCalledTimes(1)
   })
 
+  it("tells someone with an unverified email why their invitation is missing", async () => {
+    api.listProjects.mockResolvedValue(ok([]))
+    api.readUserMe.mockResolvedValue(
+      ok({
+        sub: "auth0|stacey",
+        email: "stacey@example.com",
+        email_verified: false,
+        permissions: [],
+      }),
+    )
+    renderApp("/projects")
+
+    expect(
+      await screen.findByText(/your email address is not verified yet/i),
+    ).toBeInTheDocument()
+  })
+
   it("shows the empty state with a call to action when there are no projects", async () => {
     api.listProjects.mockResolvedValue(ok([]))
     renderApp("/projects")

@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     AUTH0_JWKS_CACHE_SECONDS: int = 3600
     # Namespaced custom claim an Auth0 Action may use to copy the email into the
     # access token (access tokens for an API do not carry `email` by default).
+    # The Action must also set `email_verified` in the same namespace
+    # (https://vrinspector.com/email_verified): without it the address counts as
+    # not verified and cannot pick up an invitation (development.md).
     AUTH0_EMAIL_CLAIM: str = "https://vrinspector.com/email"
     # If the access token carries no email claim, look it up at /userinfo
     # (result cached per token until the token expires).

@@ -123,7 +123,7 @@ The tracked `.env` file contains local development defaults, passwords, and othe
 
 ## Signing in locally (Auth0)
 
-There is no local users table and no password login: identity comes from Auth0 (the access token's `sub` is the identity anchor; `email` is carried for display and the legacy membership checks). The tracked `.env` ships **placeholders**, so a fresh checkout boots, serves the sign-in page, and shows a "Sign-in is not set up for this build" notice.
+There is no local users table and no password login: identity comes from Auth0 (the access token's `sub` is the identity anchor; `email` is for display, and, once verified, for picking up an invitation). The tracked `.env` ships **placeholders**, so a fresh checkout boots, serves the sign-in page, and shows a "Sign-in is not set up for this build" notice.
 
 To sign in on your machine, set these in `.env` (backend) and `frontend/.env` (Vite dev server) to the values of the VR Inspector Auth0 tenant — they are public identifiers, not secrets, but keep the repo copies as placeholders:
 
@@ -133,7 +133,23 @@ To sign in on your machine, set these in `.env` (backend) and `frontend/.env` (V
 
 In the Auth0 application settings, allow `http://localhost:5173` and `http://localhost:8000` as Callback URLs, Logout URLs and Web Origins.
 
-Sign-in needs a **secure context**: HTTPS, or `http://localhost` on the same machine. Opening the app from another device over plain HTTP (for example an iPad pointed at `http://192.168.x.x:5173`) shows an "Open VR Inspector over HTTPS" page instead of the sign-in button; use an HTTPS tunnel (ngrok, Cloudflare Tunnel) for device testing. The Playwright suite reaches the app as `http://backend:8000` inside Docker Compose and launches full Chromium with `--unsafely-treat-insecure-origin-as-secure` for that origin only. The backend fetches only the tenant's public JWKS (cached) and, when an access token carries no email claim, looks the email up at `/userinfo` (per-token cache). An Auth0 Action that copies the email into the access token as `https://vrinspector.com/email` avoids that lookup.
+Sign-in needs a **secure context**: HTTPS, or `http://localhost` on the same machine. Opening the app from another device over plain HTTP (for example an iPad pointed at `http://192.168.x.x:5173`) shows an "Open VR Inspector over HTTPS" page instead of the sign-in button; use an HTTPS tunnel (ngrok, Cloudflare Tunnel) for device testing. The Playwright suite reaches the app as `http://backend:8000` inside Docker Compose and launches full Chromium with `--unsafely-treat-insecure-origin-as-secure` for that origin only. The backend fetches only the tenant's public JWKS (cached) and, when an access token carries no email claim, looks the email up at `/userinfo` (per-token cache). An Auth0 Action that copies the email into the access token as `https://vrinspector.com/email` avoids that lookup; it must copy the verified flag too (next section).
+
+### Owner action at RG-3: the verified-email claim
+
+Since increment 22 an invitation is linked to an account only when Auth0 says the account's email is verified. A token that carries the email but not the flag counts as **not verified**, and invited people would then see no projects. In the Auth0 dashboard, under **Actions → Triggers → post-login**, the Action that adds the email must set both claims:
+
+```js
+exports.onExecutePostLogin = async (event, api) => {
+  const ns = "https://vrinspector.com"
+  if (event.user.email) {
+    api.accessToken.setCustomClaim(`${ns}/email`, event.user.email)
+    api.accessToken.setCustomClaim(`${ns}/email_verified`, event.user.email_verified === true)
+  }
+}
+```
+
+Also check that the database connection sends the verification email at sign-up. With no such Action, the backend reads both values from `/userinfo` (`AUTH0_USERINFO_FALLBACK`), which needs the `openid email` scopes the app already asks for. People who were already linked keep their access either way.
 
 Do not store deployment secrets in `.env`. Configure them as described in the [FastAPI Cloud deployment guide](./deployment.md) or the [Docker Compose deployment guide](./deployment-docker-compose.md).
 
