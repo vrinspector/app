@@ -151,6 +151,16 @@ exports.onExecutePostLogin = async (event, api) => {
 
 Also check that the database connection sends the verification email at sign-up. With no such Action, the backend reads both values from `/userinfo` (`AUTH0_USERINFO_FALLBACK`), which needs the `openid email` scopes the app already asks for. People who were already linked keep their access either way.
 
+### Owner action at RG-3: check the photos already on record
+
+Since increment 23 a photo counts as evidence only after the server has checked its file. Photos from before that are marked "Not verified" and never removed. After the migration, run this once on the server, in `backend`:
+
+```bash
+python -m app.verify_photos
+```
+
+It prints how many photos were verified and lists the others with the reason. It can be run again at any time, and should be after the side-by-side run, because photos added with the old app arrive unchecked. The server's S3 permission must cover reading and writing under `photos/`; with `s3:ListBucket` as well, the log can tell "file missing" from "not allowed".
+
 Do not store deployment secrets in `.env`. Configure them as described in the [FastAPI Cloud deployment guide](./deployment.md) or the [Docker Compose deployment guide](./deployment-docker-compose.md).
 
 ## Offline sync (PowerSync, optional)

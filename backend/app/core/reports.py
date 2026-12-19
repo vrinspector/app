@@ -9,7 +9,7 @@ photos. The stack decision keeps PDF generation server-side in Python with
 WeasyPrint; this module is the only place that knows about it.
 
 Photos are read from S3 by the server (the one read path the API has, see
-``Storage.get_object``), downscaled with Pillow so a 12-megapixel phone
+``app/core/evidence.py``), downscaled with Pillow so a 12-megapixel phone
 photo becomes a ~100 kB thumbnail, and embedded as data URIs so the PDF is
 self-contained. A photo that cannot be read renders as a placeholder rather
 than failing the report.
@@ -27,7 +27,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from app.core.storage import storage
+from app.core.evidence import read_photo
 from app.models import Finding, Inspection, Photo, Project
 
 logger = logging.getLogger(__name__)
@@ -114,13 +114,14 @@ def thumbnail_data_uri(data: bytes, *, edge: int = THUMBNAIL_EDGE) -> str | None
 def _photo_rows(photos: list[Photo]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for photo in photos:
-        data = storage.get_object(photo.s3_key)
+        data = read_photo(photo)
         src = thumbnail_data_uri(data) if data else None
         rows.append(
             {
                 "filename": photo.filename or photo.s3_key.rsplit("/", 1)[-1],
                 "uploaded_by": photo.uploaded_by,
                 "created_at": photo.created_at,
+                "verified": photo.verified_at is not None,
                 "src": src,
             }
         )

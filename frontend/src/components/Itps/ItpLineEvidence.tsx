@@ -20,6 +20,10 @@ import {
   PhotosService,
 } from "@/client"
 import { usePhotoPicker } from "@/components/Photos/PhotoCapture"
+import {
+  isVerified,
+  UnverifiedMark,
+} from "@/components/Photos/PhotoVerification"
 import { PhotoViewerDialog } from "@/components/Photos/PhotoViewerDialog"
 import { QueuedPhotoTile } from "@/components/Photos/QueuedPhotoTile"
 import { Button } from "@/components/ui/button"
@@ -52,6 +56,9 @@ import { extractErrorMessage } from "@/utils"
  * three labelled slots — Context, Intermediate, Close-up with scale — each
  * with its own one-line hint and Take / Upload, and counts as evidenced only
  * when every slot has a photo.
+ *
+ * Increment 23: only photos the server has verified count. Photos from before
+ * that rule show a "Not verified" mark until someone checks them.
  */
 
 export function LineCriteria({ item }: { item: ItpItemPublic }) {
@@ -227,7 +234,9 @@ export function LinePhotos({
   const picker = usePhotoPicker(upload.addFiles)
   const queued = useQueuedPhotos(isItpItemPhoto(item.id))
   const list = count > 0 ? (photos.data ?? []) : []
-  const onFile = count > 0
+  const unverified = item.unverified_photo_count ?? 0
+  const verified = count - unverified
+  const onFile = verified > 0
 
   if (item.photo_set === "three_shot") {
     return (
@@ -241,7 +250,7 @@ export function LinePhotos({
       />
     )
   }
-  if (!onFile && !canAdd && !item.photo_required && !queued.length) {
+  if (!count && !canAdd && !item.photo_required && !queued.length) {
     return null
   }
 
@@ -255,7 +264,7 @@ export function LinePhotos({
           >
             <CheckCircle2 className="size-4" aria-hidden="true" />
             Photo on file
-            {count > 1 ? ` (${count})` : ""}
+            {verified > 1 ? ` (${verified})` : ""}
           </span>
         ) : item.photo_required ? (
           <span
@@ -266,6 +275,7 @@ export function LinePhotos({
             Photo required before Pass
           </span>
         ) : null}
+        {unverified ? <UnverifiedNote count={unverified} /> : null}
         {canAdd ? (
           <>
             {picker.inputs}
@@ -333,7 +343,7 @@ export function LinePhotos({
             <li key={photo.id}>
               <button
                 type="button"
-                className="size-16 overflow-hidden rounded-md border hover:border-vri-gold"
+                className="relative size-16 overflow-hidden rounded-md border hover:border-vri-gold"
                 onClick={() => setViewing(index)}
                 data-testid="itp-photo"
               >
@@ -347,6 +357,7 @@ export function LinePhotos({
                 ) : (
                   <Camera className="m-auto size-5 text-muted-foreground" />
                 )}
+                <UnverifiedMark photo={photo} />
               </button>
             </li>
           ))}
@@ -359,6 +370,7 @@ export function LinePhotos({
         onIndexChange={setViewing}
         canWrite={canAdd}
         onDeleted={onChanged}
+        onVerified={onChanged}
       />
     </div>
   )
@@ -374,6 +386,19 @@ function QueuedNote({ count }: { count: number }) {
         ? "1 photo is on this device and not uploaded yet; it counts as evidence once uploaded."
         : `${count} photos are on this device and not uploaded yet; they count as evidence once uploaded.`}
     </p>
+  )
+}
+
+/** Increment 23: photos from before files were checked do not count yet. */
+function UnverifiedNote({ count }: { count: number }) {
+  return (
+    <span
+      className="text-xs text-status-critical-fg"
+      data-testid="itp-photos-unverified"
+    >
+      {count === 1 ? "1 photo not verified" : `${count} photos not verified`}:
+      open it and tap Check photo
+    </span>
   )
 }
 
@@ -424,6 +449,9 @@ function ThreeShotPhotos({
             Three-shot set: {filled.size} of 3 — needed before Pass
           </span>
         )}
+        {item.unverified_photo_count ? (
+          <UnverifiedNote count={item.unverified_photo_count} />
+        ) : null}
       </p>
       {queued.length ? <QueuedNote count={queued.length} /> : null}
       <ol className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-3">
@@ -461,6 +489,7 @@ function ThreeShotPhotos({
         onIndexChange={setViewing}
         canWrite={canAdd}
         onDeleted={onChanged}
+        onVerified={onChanged}
       />
     </div>
   )
@@ -488,7 +517,7 @@ function ShotSlotTile({
   onOpen: (photo: PhotoPublic) => void
 }) {
   const picker = usePhotoPicker(onFiles)
-  const has = photos.length > 0
+  const has = photos.some(isVerified)
   return (
     <li
       className={cn(
@@ -521,7 +550,7 @@ function ShotSlotTile({
           ))}
         </ul>
       ) : null}
-      {has || uploads.length ? (
+      {photos.length || uploads.length ? (
         <div className="flex flex-wrap gap-1.5">
           {uploads.map((u) => (
             <span
@@ -601,7 +630,7 @@ function Thumb({
     <button
       type="button"
       className={cn(
-        "overflow-hidden rounded-md border hover:border-vri-gold",
+        "relative overflow-hidden rounded-md border hover:border-vri-gold",
         small ? "size-10" : "size-14",
       )}
       onClick={() => onOpen(photo)}
@@ -618,6 +647,7 @@ function Thumb({
       ) : (
         <Camera className="m-auto size-5 text-muted-foreground" />
       )}
+      <UnverifiedMark photo={photo} />
     </button>
   )
 }

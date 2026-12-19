@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     # Lifetimes of presigned URLs (seconds), as deployed on staging.
     S3_PRESIGN_PUT_SECONDS: int = 600
     S3_PRESIGN_GET_SECONDS: int = 3600
+    # Largest photo accepted as evidence (increment 23). The server reads every
+    # uploaded photo once to check it, so this also bounds memory per request.
+    PHOTO_MAX_BYTES: int = 30 * 1024 * 1024
 
     # --- Weather (Block 5, increment 10.5): Open-Meteo, free, no API key ---
     WEATHER_GEOCODING_URL: str = "https://geocoding-api.open-meteo.com/v1/search"

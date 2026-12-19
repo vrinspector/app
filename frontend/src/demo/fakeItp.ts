@@ -44,6 +44,7 @@ import {
 } from "@/lib/itp"
 import { STARTER_LIBRARY } from "@/lib/itpLibrary"
 import { registerSignoffRoutes } from "./fakeSignoff"
+import { SAMPLE_SHA256 } from "./seed"
 
 type Body = Record<string, unknown>
 type Handler = (args: {
@@ -198,13 +199,16 @@ export function registerItpRoutes(ctx: ItpContext) {
       if (!gate && !released) gate = item
       const linePhotos = ctx.photos.filter((p) => p.itp_item_id === item.id)
       const photoCount = linePhotos.length
+      // Increment 23: only verified photos count.
+      const unverifiedCount = linePhotos.filter((p) => !p.verified_at).length
       const shotSlots = THREE_SHOT_SLOTS.map((s) => s.value).filter((slot) =>
-        linePhotos.some((p) => p.shot_slot === slot),
+        linePhotos.some((p) => p.shot_slot === slot && p.verified_at),
       )
       const evidenced =
         evidenceGap({
           photo_required: item.photo_required,
           photo_count: photoCount,
+          unverified_photo_count: unverifiedCount,
           photo_set: item.photo_set,
           shot_slots: shotSlots,
         }) === null
@@ -215,6 +219,7 @@ export function registerItpRoutes(ctx: ItpContext) {
         released,
         blockedBy,
         photoCount,
+        unverifiedCount,
         shotSlots,
         evidenced,
       }
@@ -240,6 +245,7 @@ export function registerItpRoutes(ctx: ItpContext) {
       record_required: item.record_required,
       photo_required: item.photo_required,
       photo_count: s.photoCount,
+      unverified_photo_count: s.unverifiedCount,
       photo_set: item.photo_set,
       shot_slots: s.shotSlots,
       evidenced: s.evidenced,
@@ -927,7 +933,8 @@ export function registerItpRoutes(ctx: ItpContext) {
     if (item.status !== "pass" || !(item.photo_required || item.photo_set))
       return
     const others = ctx.photos.filter(
-      (p) => p.itp_item_id === itemId && p.id !== photo.id,
+      (p) =>
+        p.itp_item_id === itemId && p.id !== photo.id && Boolean(p.verified_at),
     )
     const gap = evidenceGap({
       photo_required: item.photo_required,
@@ -1166,6 +1173,8 @@ export function registerItpRoutes(ctx: ItpContext) {
       created_at: stamp(),
       shot_slot: slot,
       captured_at: stamp(),
+      verified_at: stamp(),
+      sha256: SAMPLE_SHA256,
       view_url: null,
     })
   }

@@ -4,8 +4,9 @@ PRD v2.63 §5: "pack PDF regenerate-on-change (WeasyPrint), versions in S3".
 A pack is what an external signer reviews and what the project keeps: the
 document number and title, every line with its acceptance criterion,
 reference, record, result (in words for release lines), measured value,
-notes, conditions and photo evidence, and every signature with its stamp
-(signed time, method, GPS, weather, the drawn signature).
+notes, conditions and photo evidence, every signature with its stamp
+(signed time, method, GPS, weather, the drawn signature), and an index of
+every original photo with its SHA-256 (increment 23).
 
 **Regenerate on change.** :func:`pack_content` gathers everything the PDF
 shows into plain data; its SHA-256 is the pack's ``content_hash``.
@@ -46,6 +47,7 @@ from app.api.itp_state import (
     result_label,
 )
 from app.core.config import settings
+from app.core.evidence import read_evidence
 from app.core.reports import html_to_pdf, thumbnail_data_uri
 from app.core.storage import storage
 from app.models import (
@@ -190,12 +192,57 @@ def _line_data(number: int, line: ItemState, photos: list[Photo]) -> dict[str, A
                 "key": p.s3_key,
                 "label": SHOT_LABELS.get(p.shot_slot or "", None),
                 "filename": p.filename,
+                "sha256": p.sha256,
+                "verified": p.verified_at is not None,
             }
             for p in photos[:PACK_PHOTOS_PER_LINE]
         ],
         "more_photos": max(0, len(photos) - PACK_PHOTOS_PER_LINE),
         "signatures": [_signature_data(s) for s in line.signatures],
     }
+
+
+def _file_size(size: int | None) -> str | None:
+    if size is None:
+        return None
+    if size < 1024 * 1024:
+        return f"{max(1, round(size / 1024))} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def _evidence_index(
+    state: ItpState, photos_by_item: dict[int, list[Photo]]
+) -> list[dict[str, Any]]:
+    """Every original photo of the document with its checksum (increment 23).
+
+    Lists all of them, also the ones beyond ``PACK_PHOTOS_PER_LINE`` that the
+    lines above do not show, and says when two lines use the same file.
+    """
+    rows: list[dict[str, Any]] = []
+    first_line: dict[str, int] = {}
+    for number, line in enumerate(state.items, start=1):
+        for photo in photos_by_item.get(line.item.id or 0, []):
+            same_as = first_line.get(photo.sha256) if photo.sha256 else None
+            if photo.sha256:
+                first_line.setdefault(photo.sha256, number)
+            rows.append(
+                {
+                    "line": number,
+                    "photo_id": photo.id,
+                    "label": SHOT_LABELS.get(photo.shot_slot or "", None),
+                    "filename": photo.filename,
+                    "content_type": photo.content_type,
+                    "size": _file_size(photo.file_size),
+                    "sha256": photo.sha256,
+                    "captured_at": _iso(photo.captured_at),
+                    "uploaded_at": _iso(photo.created_at),
+                    "uploaded_by": photo.uploaded_by,
+                    "verified_at": _iso(photo.verified_at),
+                    "problem": photo.verification_error,
+                    "same_as_line": same_as,
+                }
+            )
+    return rows
 
 
 def _document_data(
@@ -233,6 +280,7 @@ def _document_data(
         "blockers": state.completion_blockers(),
         "sections": sections,
         "pack_signatures": [_signature_data(s) for s in pack_signatures],
+        "evidence": _evidence_index(state, photos_by_item),
     }
 
 
@@ -284,10 +332,9 @@ def content_hash(content: dict[str, Any]) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def _image_data_uri(key: str | None, edge: int) -> str | None:
-    if not key:
-        return None
-    data = storage.get_object(key)
+def _photo_data_uri(photo: dict[str, Any], edge: int) -> str | None:
+    """A thumbnail of exactly the bytes that were verified (increment 23)."""
+    data = read_evidence(photo["key"], photo["sha256"])
     return thumbnail_data_uri(data, edge=edge) if data else None
 
 
@@ -336,7 +383,7 @@ def render_html(
         for section in doc["sections"]:
             for line in section["lines"]:
                 for photo in line["photos"]:
-                    photo["src"] = _image_data_uri(photo["key"], PACK_PHOTO_EDGE)
+                    photo["src"] = _photo_data_uri(photo, PACK_PHOTO_EDGE)
                 for sig in line["signatures"]:
                     sig["image"] = image(sig["signature_key"])
                     enter(register, sig, pack=False)
