@@ -7,10 +7,10 @@ Porting rules (REBUILD_PLAN session rule 7 / PRD v2.63 §3):
   legacy ``/api/v1/`` contract keep using the integer ``id``.
 * Identity is Auth0; there is **no** users table. Legacy attribution columns
   (``created_by``, ``uploaded_by``, ``project_members.user_email``) store the
-  Auth0 **email**, exactly as the live staging schema does, because the
-  membership checks join on ``project_members.user_email``. The rebuild adds a
-  nullable ``project_members.user_sub`` so the Auth0 ``sub`` can become the
-  anchor without breaking the live data (filled in as members sign in).
+  Auth0 **email**, exactly as the live staging schema does. The rebuild adds a
+  nullable ``project_members.user_sub``: once filled in (when the invited
+  person first signs in with that address, verified), it alone decides who the
+  membership belongs to (increment 22).
 * File storage is S3 only: tables hold S3 keys, never file bytes or server paths.
 
 Column-by-column provenance (verified from the deployed Block 8D/8E router and
@@ -191,6 +191,14 @@ class ProjectMember(SQLModel, table=True):
     __tablename__ = "project_members"
     __table_args__ = (
         UniqueConstraint("project_id", "user_email", name="uq_project_members_email"),
+        # Increment 22: an Auth0 account holds one membership per project.
+        Index(
+            "uq_project_members_sub",
+            "project_id",
+            "user_sub",
+            unique=True,
+            postgresql_where=text("user_sub IS NOT NULL"),
+        ),
     )
 
     id: int | None = Field(default=None, sa_column=_pk_column())
@@ -203,9 +211,11 @@ class ProjectMember(SQLModel, table=True):
             index=True,
         )
     )
-    # Auth0 email: the legacy membership checks join on this column.
+    # The invited address. Gives access only while `user_sub` is NULL, and only
+    # to an account whose verified email it is (app.api.authz).
     user_email: str = Field(sa_column=Column(String(255), nullable=False, index=True))
-    # Auth0 `sub` (identity anchor). Nullable: filled in as members sign in.
+    # Auth0 `sub` (identity anchor): once set, the only thing that matches this
+    # membership. NULL until the invited person first signs in.
     user_sub: str | None = Field(
         default=None, sa_column=Column(String(255), index=True)
     )
@@ -1301,6 +1311,8 @@ class Message(SQLModel):
 class UserPublic(SQLModel):
     sub: str
     email: str | None = None
+    # Increment 22: an unverified address cannot pick up an invitation.
+    email_verified: bool = False
     name: str | None = None
     picture: str | None = None
     permissions: list[str] = []
@@ -1415,9 +1427,13 @@ class MemberPublic(SQLModel):
     role: str
     invited_by: str | None
     created_at: datetime
+    # Increment 22: the project lists this address more than once.
+    duplicate: bool = False
 
     @classmethod
-    def from_member(cls, member: ProjectMember) -> MemberPublic:
+    def from_member(
+        cls, member: ProjectMember, *, duplicate: bool = False
+    ) -> MemberPublic:
         return cls(
             id=member.id or 0,
             public_id=member.public_id or uuid.UUID(int=0),
@@ -1428,6 +1444,7 @@ class MemberPublic(SQLModel):
             role=member.role,
             invited_by=member.invited_by,
             created_at=member.created_at or get_datetime_utc(),
+            duplicate=duplicate,
         )
 
 

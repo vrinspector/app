@@ -383,6 +383,42 @@ describe("members panel", () => {
   })
 })
 
+describe("one account, one membership (increment 22)", () => {
+  it("flags an address listed twice", async () => {
+    api.listMembers.mockResolvedValue(
+      ok([
+        ownerSelf,
+        member(2, "Field@Example.com", "viewer", {
+          user_sub: "auth0|field",
+          duplicate: true,
+        }),
+        member(3, "field@example.com", "inspector", { duplicate: true }),
+      ]),
+    )
+    renderApp("/projects/7")
+    const rows = await screen.findAllByTestId("member-row")
+    expect(within(rows[0]).queryByTestId("member-duplicate")).toBeNull()
+    for (const row of rows.slice(1)) {
+      expect(within(row).getByTestId("member-duplicate")).toHaveTextContent(
+        /listed more than once/i,
+      )
+    }
+  })
+
+  it("does not take another account's membership for the caller's own", async () => {
+    api.listMembers.mockResolvedValue(
+      ok([
+        member(1, "stacey@example.com", "owner", {
+          user_sub: "google-oauth2|other",
+        }),
+      ]),
+    )
+    renderApp("/projects/7")
+    const row = await screen.findByTestId("member-row")
+    expect(within(row).queryByText("(you)")).toBeNull()
+  })
+})
+
 describe("invite emails (increment 13.5)", () => {
   it("shows each member's latest invite outcome to the owner", async () => {
     api.listProjectEmails.mockResolvedValue(

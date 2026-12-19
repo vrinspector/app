@@ -654,6 +654,14 @@ function Help() {
             whether the invite email went out, and can press{" "}
             <strong>Resend invite</strong> until the person has signed in.
           </p>
+          <p>
+            An invitation belongs to the first account that signs in with that
+            email address, once the address has been verified from the email
+            sent at sign-up. After that only that account has the access:
+            another sign-in that happens to use the same address sees nothing.
+            If someone changes to a new account, remove the old entry and invite
+            them again.
+          </p>
           <Note>
             <strong>Use the correct project:</strong> confirm the project name
             before uploading drawings, capturing inspection evidence or inviting

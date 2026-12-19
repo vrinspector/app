@@ -8,7 +8,9 @@ export type ProjectRole = "owner" | "inspector" | "viewer"
 
 /**
  * The caller's membership row, matched the way the API matches it: by
- * `user_sub` when the row has one, otherwise by email (case-insensitive).
+ * `user_sub` when the row has one; by email (case-insensitive) only for rows
+ * without one. The offline copy carries no subs, and the sync rules have
+ * already limited it to the caller's own projects.
  */
 export function findOwnMembership(
   members: MemberPublic[] | undefined,
@@ -22,7 +24,9 @@ export function findOwnMembership(
   const email = user.email?.toLowerCase()
   if (!email) return undefined
   return members.find(
-    (member) => (member.user_email ?? member.email)?.toLowerCase() === email,
+    (member) =>
+      !member.user_sub &&
+      (member.user_email ?? member.email)?.toLowerCase() === email,
   )
 }
 

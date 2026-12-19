@@ -11,6 +11,7 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, make_url, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.models import DOMAIN_TABLES, LEGACY_TABLES, SQLModel
@@ -25,7 +26,9 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "a1f6c3d9e715"
+HEAD_REVISION = "c3d8e5b1f472"
+# The PowerSync publication revision (increment 18), just below head.
+PUBLICATION_REVISION = "a1f6c3d9e715"
 # The public ITP generator revision (increment 17), just below head.
 PUBLIC_ITP_REVISION = "b7d4e1f9a206"
 # The AI report drafting + ITP import revision (increment 16), just below head.
@@ -948,13 +951,13 @@ def test_powersync_publication_without_privilege_warns(legacy_db: str) -> None:
             conn.exec_driver_sql(f"GRANT ALL ON ALL TABLES IN SCHEMA public TO {role}")
         url = make_url(legacy_db).set(username=role, password="placeholder")
         result = run_alembic(
-            url.render_as_string(hide_password=False), "upgrade", "head"
+            url.render_as_string(hide_password=False), "upgrade", PUBLICATION_REVISION
         )
         assert result.returncode == 0, result.stderr
         assert "Publication powersync not created" in result.stderr + result.stdout
         assert _publication_tables(legacy_db) == set()
         assert _scalar(legacy_db, "SELECT version_num FROM alembic_version") == (
-            HEAD_REVISION
+            PUBLICATION_REVISION
         )
     finally:
         with engine.connect() as conn:
@@ -969,3 +972,30 @@ def test_powersync_publication_without_privilege_warns(legacy_db: str) -> None:
                 conn.exec_driver_sql(f"DROP ROLE IF EXISTS {role}")
         finally:
             cleanup.dispose()
+
+
+def test_one_membership_per_account_migration(legacy_db: str) -> None:
+    """Increment 22: duplicates stop the migration and are listed, not merged."""
+    assert run_alembic(legacy_db, "upgrade", PUBLICATION_REVISION).returncode == 0
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            conn.exec_driver_sql("UPDATE project_members SET user_sub = 'auth0|one'")
+            result = run_alembic(legacy_db, "upgrade", "head")
+            assert result.returncode != 0
+            assert "project 1: members [1, 2]" in result.stderr + result.stdout
+            assert _scalar(legacy_db, "SELECT count(*) FROM project_members") == 2
+
+            conn.exec_driver_sql("UPDATE project_members SET user_sub = NULL")
+            assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+            assert _material_diffs(legacy_db) == []
+            # Unclaimed rows are free to coexist; a second linked one is not.
+            conn.exec_driver_sql(
+                "UPDATE project_members SET user_sub = 'auth0|one' WHERE id = 1"
+            )
+            with pytest.raises(IntegrityError):
+                conn.exec_driver_sql("UPDATE project_members SET user_sub = 'auth0|one'")
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", PUBLICATION_REVISION).returncode == 0
+    assert _scalar(legacy_db, "SELECT count(*) FROM project_members") == 2

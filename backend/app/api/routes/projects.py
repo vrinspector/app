@@ -25,9 +25,11 @@ Creating a project makes the caller its ``owner`` member; everything else is
 visible only to members (404 object-hiding for non-members).
 """
 
+from collections import Counter
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, status
+from sqlalchemy import func
 from sqlmodel import col, select
 
 from app.api.authz import (
@@ -158,7 +160,14 @@ def list_members(
         .where(ProjectMember.project_id == project_id)
         .order_by(col(ProjectMember.id))
     )
-    return [MemberPublic.from_member(m) for m in session.exec(stmt).all()]
+    members = session.exec(stmt).all()
+    # Increment 22: the same address listed twice (older data could differ in
+    # capitals) is reported for an owner to sort out, never merged.
+    seen = Counter(m.user_email.lower() for m in members)
+    return [
+        MemberPublic.from_member(m, duplicate=seen[m.user_email.lower()] > 1)
+        for m in members
+    ]
 
 
 @router.post(
@@ -174,7 +183,8 @@ def invite_member(
     background_tasks: BackgroundTasks,
 ) -> Any:
     """Add a member by email and send them an invite email. The invitee's
-    Auth0 ``sub`` is recorded the first time they open the project."""
+    Auth0 ``sub`` is recorded the first time they sign in with that address,
+    verified; from then on only that account has the membership."""
     project = get_authorized_project(
         session, project_id, current_user, roles=MANAGE_ROLES
     )
@@ -182,7 +192,7 @@ def invite_member(
     existing = session.exec(
         select(ProjectMember)
         .where(ProjectMember.project_id == project_id)
-        .where(col(ProjectMember.user_email) == email)
+        .where(func.lower(col(ProjectMember.user_email)) == email)
     ).first()
     if existing is not None:
         raise HTTPException(

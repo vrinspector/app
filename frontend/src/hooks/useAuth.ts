@@ -74,6 +74,12 @@ const useAuth = () => {
     user,
     permissions: apiUser?.permissions ?? [],
     /**
+     * The API says this address is not verified, so invitations sent to it
+     * are not linked (increment 22). `false` until the API has answered.
+     */
+    emailUnverified:
+      Boolean(apiUser?.email) && apiUser?.email_verified === false,
+    /**
      * State of the `/users/me` round-trip, for the shell to show whether the
      * API is reachable: `pending` until it answers, `error` when the server
      * cannot be reached or rejects the token (a 401 also redirects to

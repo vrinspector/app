@@ -1515,3 +1515,37 @@ caches; the signing page is online-only and installs no service worker).
     signal, switch to airplane mode, close the app fully, open it from the
     icon. HTTPS is required, so this can only be checked once a preview or
     staging address exists (RG-3).
+
+## Increment 22 — one account, one membership (Block 12)
+
+Independent review of 2026-12-17. Nothing new to click; who can see a project
+is now decided in one way everywhere.
+
+| Where | What |
+|---|---|
+| Invitations | The first account that signs in with the invited address, verified by Auth0, gets the membership. From then on only that account has it |
+| Empty project list / dashboard | When the API says the address is not verified, the empty state explains that an invitation cannot be linked yet and what to do, instead of only offering to create a project |
+| Members | An address listed more than once is flagged on each entry ("This address is listed more than once…"). Nothing is merged or removed automatically |
+| In-app signing | A role with a signer email needs that address to be verified; the refusal says so |
+| Help | "Permissions and access" explains whose an invitation is and how to move someone to a new account |
+
+Tests: `backend/tests/api/routes/test_identity.py` (the same email on another
+account, an unverified email, a removed member: nothing in the list, the
+dashboard, any object or the sync rules' own query; six accounts claiming at
+once give one winner; roles differ per project; duplicates; signing),
+`tests/core/test_auth.py` (verified claim), the migration test, and
+`src/test/projects.test.tsx` / `members-reports.test.tsx`.
+
+### Decisions for the owner (increment 22)
+
+126. **A verified email is required to pick up an invitation.** The Auth0
+     Action that adds the email to the token must also add the verified flag:
+     an owner action at RG-3, with the exact text in `development.md`.
+127. **Someone who changes account must be invited again.** If a person first
+     signs in with a password and later with Google under the same address,
+     Auth0 treats them as two accounts and only the first has access. An
+     owner removes the old entry and invites them again. Owners cannot be
+     removed in the app, so an owner who changes account needs help from
+     whoever runs the database.
+128. **With duplicate entries the older one decides the role**, as before;
+     the other is flagged and gives no access unless the first is removed.

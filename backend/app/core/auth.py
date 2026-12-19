@@ -7,7 +7,9 @@ VR Inspector has no local users table. Identity comes from Auth0:
 * this module verifies the token offline against the tenant's JSON Web Key Set
   (JWKS), checking signature, expiry, issuer and audience;
 * the token's ``sub`` claim is the identity anchor (Hard Rule); ``email`` is
-  carried for display and for the legacy ``project_members.user_email`` checks.
+  carried for display. It decides access in one place only: picking up an
+  invitation nobody has used yet, and then only when Auth0 says the address
+  is verified (``email_verified``; increment 22, see ``app.api.authz``).
 
 Only the JWKS document (public keys) is fetched from Auth0, and it is cached.
 """
@@ -37,6 +39,8 @@ class AuthUser(BaseModel):
 
     sub: str
     email: str | None = None
+    # True only when Auth0 says so; a missing claim counts as not verified.
+    email_verified: bool = False
     name: str | None = None
     picture: str | None = None
     permissions: list[str] = Field(default_factory=list)
@@ -46,6 +50,11 @@ class AuthUser(BaseModel):
     @property
     def display_name(self) -> str:
         return self.name or self.email or self.sub
+
+    @property
+    def verified_email(self) -> str | None:
+        """The email, if it may be used to decide anything; else ``None``."""
+        return self.email if self.email and self.email_verified else None
 
 
 def extract_user_info(user: AuthUser) -> dict[str, Any]:
@@ -207,17 +216,32 @@ def _first_str(claims: dict[str, Any], *names: str) -> str | None:
     return None
 
 
+def _is_verified(claims: dict[str, Any], *names: str) -> bool:
+    """Whether the email in ``claims`` is verified.
+
+    Only a literal ``true`` counts: a missing claim, a string, or two claims
+    that disagree all mean "not verified".
+    """
+    values = [claims[name] for name in names if name in claims]
+    return bool(values) and all(value is True for value in values)
+
+
 def user_from_token(token: str) -> AuthUser:
     """Verify ``token`` and build the :class:`AuthUser` for the request."""
     claims = decode_token(token)
     namespace = settings.AUTH0_EMAIL_CLAIM.rsplit("/", 1)[0]
     email = _first_str(claims, "email", settings.AUTH0_EMAIL_CLAIM)
+    email_verified = email is not None and _is_verified(
+        claims, "email_verified", f"{namespace}/email_verified"
+    )
     name = _first_str(claims, "name", f"{namespace}/name")
     picture = _first_str(claims, "picture", f"{namespace}/picture")
 
     if email is None and settings.AUTH0_USERINFO_FALLBACK:
         info = userinfo_cache.lookup(token, float(claims["exp"]))
         email = _first_str(info, "email")
+        # The flag must come from the same place as the address it describes.
+        email_verified = email is not None and _is_verified(info, "email_verified")
         name = name or _first_str(info, "name")
         picture = picture or _first_str(info, "picture")
 
@@ -226,6 +250,7 @@ def user_from_token(token: str) -> AuthUser:
     return AuthUser(
         sub=str(claims["sub"]),
         email=email,
+        email_verified=email_verified,
         name=name,
         picture=picture,
         permissions=[str(p) for p in permissions]

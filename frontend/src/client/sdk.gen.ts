@@ -25,7 +25,10 @@ export class UsersService {
      * Return the caller's identity as verified from the Auth0 access token.
      *
      * There is no local users table; `sub` is the identity anchor and `email`
-     * is for display (and the legacy membership checks).
+     * is for display. The app asks this first after sign-in, so it also links
+     * the invitations waiting for the caller's verified email (increment 22):
+     * the offline sync, which matches on `sub` only, then sees the same
+     * projects as the API.
      */
     public static readUserMe<ThrowOnError extends boolean = true>(options?: Options<usersReadUserMeData, ThrowOnError>) {
         return (options?.client ?? client).get<usersReadUserMeResponses, unknown, ThrowOnError>({
@@ -140,7 +143,8 @@ export class ProjectsService {
      * Invite Member
      *
      * Add a member by email and send them an invite email. The invitee's
-     * Auth0 ``sub`` is recorded the first time they open the project.
+     * Auth0 ``sub`` is recorded the first time they sign in with that address,
+     * verified; from then on only that account has the membership.
      */
     public static inviteMember<ThrowOnError extends boolean = true>(options: Options<projectsInviteMemberData, ThrowOnError>) {
         return (options.client ?? client).post<projectsInviteMemberResponses, projectsInviteMemberErrors, ThrowOnError>({
@@ -1007,7 +1011,7 @@ export class ItpsService {
      * In-app sign-off of one line for one of its required roles.
      *
      * A role with a signer email is signed only by the member signed in with
-     * that email (any project role, so a client engineer invited as a viewer
+     * that email, verified by Auth0 (any project role, so a client engineer invited as a viewer
      * can sign); a role without one is signed by a project owner. External
      * no-account links are increment 14 (``signoff.py``). Increment 14 adds the
      * weather stamp and refreshes the sign-off pack in the background.

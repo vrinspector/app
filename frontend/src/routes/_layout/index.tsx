@@ -12,6 +12,7 @@ import {
 import { ProjectHealthTable } from "@/components/Dashboard/ProjectHealthTable"
 import { RecentActivity } from "@/components/Dashboard/RecentActivity"
 import { SummaryTiles } from "@/components/Dashboard/SummaryTiles"
+import { noProjectsDescription } from "@/components/Projects/noProjects"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import useAuth from "@/hooks/useAuth"
@@ -74,6 +75,7 @@ function Dashboard() {
 }
 
 function DashboardBody({ data }: { data: DashboardPublic }) {
+  const { emailUnverified } = useAuth()
   return (
     <>
       <SummaryTiles summary={data.summary} />
@@ -94,7 +96,7 @@ function DashboardBody({ data }: { data: DashboardPublic }) {
           <EmptyState
             icon={<FolderKanban />}
             title="No projects yet"
-            description="Create your first project to start logging inspections."
+            description={noProjectsDescription(emailUnverified)}
             action={
               <Button asChild>
                 <Link to="/projects">Go to projects</Link>

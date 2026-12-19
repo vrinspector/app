@@ -5,9 +5,10 @@
 # the replicated change stream and on the Auth0 access token of the request.
 #
 # Rule: a person gets every synced row of every project they are a member of,
-# and nothing else. Membership is `project_members.user_sub`, the Auth0 `sub`
-# the API anchors on a member's first signed-in request (increment 04), so the
-# same membership the API enforces decides what syncs (auth.user_id() is the
+# and nothing else. Membership is `project_members.user_sub`, the only thing the
+# API matches on too (increment 22): the API links an invitation to the Auth0
+# `sub` on the person's first signed-in request, if their email is verified,
+# and an invitation nobody has used yet syncs to nobody (auth.user_id() is the
 # token's `sub`). Writes never go through PowerSync: the app's upload queue
 # replays them against the existing /api/v1/ endpoints, which keep every
 # authorization check (frontend/src/lib/sync/upload.ts).

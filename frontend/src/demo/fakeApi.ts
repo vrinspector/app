@@ -170,6 +170,7 @@ const num = (value: string) => Number.parseInt(value, 10)
 on("GET", "/users/me", () => ({
   sub: DEMO_USER.sub,
   email: DEMO_USER.email,
+  email_verified: true,
   name: DEMO_USER.name,
   picture: null,
   permissions: [],

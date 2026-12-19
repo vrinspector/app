@@ -74,6 +74,7 @@ class FakeTenant:
         *,
         sub: str = DEFAULT_SUB,
         email: str | None = DEFAULT_EMAIL,
+        email_verified: bool | None = True,
         name: str | None = DEFAULT_NAME,
         audience: str | list[str] | None = None,
         issuer: str | None = None,
@@ -96,6 +97,8 @@ class FakeTenant:
         }
         if email is not None:
             claims["email"] = email
+            if email_verified is not None:
+                claims["email_verified"] = email_verified
         if name is not None:
             claims["name"] = name
         if extra_claims:
