@@ -170,12 +170,16 @@ function finding(
   }
 }
 
+/** Stands in for a real checksum on the sample photos. */
+export const SAMPLE_SHA256 = "5a3c9e".repeat(10).concat("d041")
+
 function photo(
   id: number,
   inspectionId: number,
   file: string,
   created: number,
   findingId: number | null = null,
+  verified = true,
 ): PhotoPublic {
   const s3Key = `photos/demo/${file}`
   return {
@@ -188,6 +192,8 @@ function photo(
     content_type: "image/jpeg",
     uploaded_by: me,
     created_at: ago(created),
+    verified_at: verified ? ago(created) : null,
+    sha256: verified ? SAMPLE_SHA256 : null,
     view_url: ASSET_URLS[s3Key],
   }
 }
@@ -400,7 +406,8 @@ export function createSeed(): DemoDb {
     photo(2, 1, "valve-xv205.jpg", 75 * 60 * 1000, 2),
     photo(3, 1, "compressor-skid.jpg", 65 * 60 * 1000),
     photo(4, 1, "cable-tray.jpg", 55 * 60 * 1000),
-    photo(5, 2, "condensate-drain.jpg", 6 * DAY),
+    // From before files were checked (increment 23): shows Check photo.
+    photo(5, 2, "condensate-drain.jpg", 6 * DAY, null, false),
     photo(6, 3, "pad-ponding.jpg", 2 * DAY),
   ]
 

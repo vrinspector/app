@@ -33,7 +33,12 @@ import { DEMO_USER } from "./auth0-stub"
 import { registerAiRoutes } from "./fakeAi"
 import { registerGeneratorRoutes } from "./fakeGenerator"
 import { registerItpRoutes } from "./fakeItp"
-import { demoUploadUrl, forgetStoredFile, storedFileUrl } from "./fakeS3"
+import {
+  demoUploadUrl,
+  forgetStoredFile,
+  storedFile,
+  storedFileUrl,
+} from "./fakeS3"
 import {
   ASSET_URLS,
   createSeed,
@@ -42,6 +47,7 @@ import {
   SAMPLE_GENERATOR_PDF_URL,
   SAMPLE_PACK_URL,
   SAMPLE_REPORT_URL,
+  SAMPLE_SHA256,
 } from "./seed"
 
 const db: DemoDb = createSeed()
@@ -509,6 +515,26 @@ function photoParent(source: {
   return hasItem ? { itpItemId: Number(source.itp_item_id) } : null
 }
 
+/** Increment 23: the API's check of an uploaded file, as far as a demo can. */
+function checkUpload(s3Key: string) {
+  const file = storedFile(s3Key)
+  if (!file) {
+    throw new HttpError(
+      409,
+      "The photo file is not in storage; upload it again",
+    )
+  }
+  if (!file.size) {
+    throw new HttpError(422, "The photo file is empty; take or upload it again")
+  }
+  return {
+    verified_at: stamp(),
+    verification_error: null,
+    sha256: file.sha256 || null,
+    file_size: file.size,
+  }
+}
+
 on("POST", "/photos/presign", ({ body }) => {
   const line = photoParent(body)
   if (line) {
@@ -554,6 +580,20 @@ on("POST", "/photos", ({ body }) => {
     }
     const slot = (body.shot_slot as string | null | undefined) ?? null
     if (slot !== null) itpRoutes.checkShotSlot(line.itpItemId, slot)
+    const checked = checkUpload(s3Key)
+    const same = db.photos.find(
+      (p) =>
+        p.itp_item_id === line.itpItemId &&
+        checked.sha256 !== null &&
+        p.sha256 === checked.sha256,
+    )
+    if (same && (same.shot_slot ?? null) === slot) return withPhotoUrl(same)
+    if (same) {
+      throw new HttpError(
+        409,
+        "The same picture is already on this line; each photo must be its own picture",
+      )
+    }
     const created: PhotoPublic = {
       id: nextId(db.photos),
       public_id: nextPublicId(),
@@ -567,6 +607,7 @@ on("POST", "/photos", ({ body }) => {
       created_at: stamp(),
       shot_slot: slot,
       captured_at: (body.captured_at as string | null | undefined) ?? null,
+      ...checked,
       view_url: fileUrl(s3Key),
     }
     db.photos.push(created)
@@ -601,6 +642,7 @@ on("POST", "/photos", ({ body }) => {
     uploaded_by: me,
     created_at: stamp(),
     captured_at: (body.captured_at as string | null | undefined) ?? null,
+    ...checkUpload(s3Key),
     view_url: fileUrl(s3Key),
   }
   db.photos.push(created)
@@ -626,6 +668,13 @@ on("PUT", "/photos/{photo_id}/tags", ({ params, body }) => {
   photo.tags_confirmed_by = cleared ? null : me
   photo.tags_confirmed_at = cleared ? null : stamp()
   if (cleared) photo.ai_suggestion_id = null
+  return withPhotoUrl(photo)
+})
+// Increment 23: check a photo from before files were checked.
+on("POST", "/photos/{photo_id}/verify", ({ params }) => {
+  const photo = find(db.photos, num(params[0]), "Photo")
+  photo.verified_at ??= stamp()
+  photo.sha256 ??= SAMPLE_SHA256
   return withPhotoUrl(photo)
 })
 on("GET", "/photos/{photo_id}", ({ params }) =>

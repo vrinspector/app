@@ -18,6 +18,7 @@ from tests.utils.domain import (
     invite,
 )
 from tests.utils.itp import apply_template, create_template
+from tests.utils.s3 import browser_put
 
 EVIDENCE_TEMPLATE: dict[str, Any] = {
     "title": "Rebar and pour",
@@ -98,6 +99,7 @@ def _upload(
         return r
     key = r.json()["s3_key"]
     assert key.startswith(f"photos/itp-items/{item_id}/")
+    browser_put(key)
     return client.post(
         f"{V1}/photos",
         json={"itp_item_id": item_id, "s3_key": key, "filename": filename},

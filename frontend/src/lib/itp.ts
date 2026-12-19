@@ -57,6 +57,8 @@ export function shotLabel(slot: string | null | undefined): string | null {
 export function evidenceGap(item: {
   photo_required?: boolean
   photo_count?: number
+  /** Increment 23: photos on file that do not count (not verified). */
+  unverified_photo_count?: number
   photo_set?: string | null
   shot_slots?: string[]
 }): string | null {
@@ -67,7 +69,8 @@ export function evidenceGap(item: {
       ? `Three-shot set: still missing ${missing.map((s) => s.label).join(", ")}`
       : null
   }
-  if (item.photo_required && !item.photo_count) return "Photo required"
+  const verified = (item.photo_count ?? 0) - (item.unverified_photo_count ?? 0)
+  if (item.photo_required && verified <= 0) return "Photo required"
   return null
 }
 

@@ -32,6 +32,19 @@ PHOTO_EXTENSIONS = frozenset(
 DRAWING_EXTENSIONS = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".svg"})
 
 
+# What S3 answers for an object that is not there. Without the ListBucket
+# permission it says "access denied" (403) instead of "no such key".
+_MISSING_CODES = frozenset({"NoSuchKey", "404", "NotFound", "AccessDenied", "403"})
+
+
+class StorageUnavailable(Exception):
+    """S3 could not be asked (network, throttling): try again later."""
+
+
+class ObjectTooLarge(Exception):
+    """The object is bigger than the caller is willing to read."""
+
+
 def _boto3_client() -> S3Client:
     return boto3.client(
         "s3",
@@ -75,6 +88,17 @@ class Storage:
     def itp_photo_prefix(itp_item_id: int) -> str:
         """Evidence photos of one ITP line (increment 13.6)."""
         return f"photos/itp-items/{int(itp_item_id)}/"
+
+    @staticmethod
+    def verified_photo_prefix(
+        *, inspection_id: int | None, itp_item_id: int | None
+    ) -> str:
+        """Final copies of checked photos (increment 23). Upload links are never
+        issued for keys under ``photos/verified/``."""
+        if itp_item_id is not None:
+            return f"photos/verified/itp-items/{int(itp_item_id)}/"
+        assert inspection_id is not None
+        return f"photos/verified/inspections/{int(inspection_id)}/"
 
     @staticmethod
     def drawing_prefix(project_id: int) -> str:
@@ -123,16 +147,40 @@ class Storage:
             return False
         return True
 
-    # --- objects (server-generated documents only) -------------------------
+    # --- objects -------------------------------------------------------------
     #
-    # User uploads never pass through the API (presigned PUT above). The two
-    # methods below exist for documents the *server* produces — the Block 4
-    # inspection report PDF — and for reading the photos it embeds.
+    # Browsers never send files through the API (presigned PUT above). These
+    # methods are for documents the *server* produces (report and pack PDFs),
+    # for the photos they embed, and for checking an uploaded photo and
+    # writing its final copy (increment 23, ``app/core/evidence.py``).
 
     def put_object(self, key: str, body: bytes, content_type: str) -> None:
         self.client.put_object(
             Bucket=self.bucket, Key=key, Body=body, ContentType=content_type
         )
+
+    def fetch(self, key: str, *, max_bytes: int) -> bytes | None:
+        """The object's bytes, or ``None`` if there is no such object.
+
+        Unlike :meth:`get_object` it tells "not there" from "could not ask"
+        (``StorageUnavailable``), and reads at most ``max_bytes``
+        (``ObjectTooLarge``).
+        """
+        try:
+            response = self.client.get_object(Bucket=self.bucket, Key=key)
+            if response["ContentLength"] > max_bytes:
+                response["Body"].close()
+                raise ObjectTooLarge(key)
+            data: bytes = response["Body"].read()
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            if code in _MISSING_CODES:
+                logger.warning("S3 object %s is not readable (%s)", key, code)
+                return None
+            raise StorageUnavailable(key) from exc
+        except BotoCoreError as exc:
+            raise StorageUnavailable(key) from exc
+        return data
 
     def get_object(self, key: str) -> bytes | None:
         """The object's bytes, or ``None`` if it is missing or unreadable."""

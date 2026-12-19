@@ -45,10 +45,24 @@ the draft is marked ``confirmed``, ``edited`` when the inspector changed it).
 Inspection photos only; refused (409) once the inspection is signed off. An
 empty body (no category, no tags, no severity) clears the filing.
 
+Increment 23 (verified evidence, ``app/core/evidence.py``):
+
+* ``POST /photos`` reads the uploaded object, checks it is a whole image of an
+  accepted type and size, and copies those bytes to a final key no upload link
+  can reach; ``s3_key`` in the response is that final key. 409 when the file
+  is not in storage, 422 when it is empty, too large or not a photo, 503 when
+  storage cannot be reached. Nothing is registered in any of those cases.
+* One upload is one photo: registering the same upload again returns the same
+  photo, and 409 if it is for something else. On an ITP line the same picture
+  cannot be used twice (409).
+* ``POST /photos/{id}/verify`` checks a photo registered before this rule.
+* The stored files are deleted only after the database has committed.
+
 Hardening carried over from the drawings router: the presigned key is bound
 to the inspection (``photos/inspections/{inspection_id}/{uuid}{ext}``) and a
 registration whose ``s3_key`` is outside that prefix is refused with 404.
-Files never touch the API server (Hard Rule 8).
+Browsers never send files through the API, and nothing is kept on the server
+(Hard Rule 8).
 """
 
 import uuid
@@ -56,6 +70,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.api.authz import (
@@ -71,7 +86,16 @@ from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import evidence_met, load_itp_state
 from app.api.routes.ai import claim_suggestion, mark_confirmed, tags_differ
 from app.core.auth import AuthUser
-from app.core.storage import PHOTO_EXTENSIONS, storage
+from app.core.evidence import (
+    SAME_FILE,
+    EvidenceError,
+    file_evidence,
+    mark_verified,
+    read_upload,
+    same_file_on_line,
+    verify_existing,
+)
+from app.core.storage import PHOTO_EXTENSIONS, StorageUnavailable, storage
 from app.models import (
     Finding,
     ItpItem,
@@ -129,6 +153,45 @@ def _ensure_evidence_editable(session: Session, item: ItpItem, itp: ProjectItp) 
         )
     if state.signatures:
         raise _conflict("This line is signed; its photos can no longer change")
+
+
+def _storage_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="File storage could not be reached; try again in a moment",
+    )
+
+
+def _already_registered(
+    session: Session, payload: PhotoCreate, user: AuthUser, sha256: str | None = None
+) -> Photo | None:
+    """The photo this request already made, if its reply was lost.
+
+    Found by the upload key, or on an ITP line by the same picture. If that
+    photo is anything but the one being asked for (another slot, finding or
+    person) the request would use one object twice: 409.
+    """
+    photo = session.exec(
+        select(Photo).where(
+            (col(Photo.upload_key) == payload.s3_key)
+            | (col(Photo.s3_key) == payload.s3_key)
+        )
+    ).first()
+    reason = "This upload is already filed as a photo; upload the picture again"
+    if photo is None and sha256 is not None and payload.itp_item_id is not None:
+        photo = same_file_on_line(session, payload.itp_item_id, sha256)
+        reason = SAME_FILE
+    if photo is None:
+        return None
+    if (
+        photo.inspection_id == payload.inspection_id
+        and photo.itp_item_id == payload.itp_item_id
+        and photo.finding_id == payload.finding_id
+        and photo.shot_slot == payload.shot_slot
+        and photo.uploaded_by == current_email(user)
+    ):
+        return photo
+    raise _conflict(reason)
 
 
 def _authorized_line(
@@ -200,20 +263,58 @@ def register_photo(
         _ensure_finding_in_inspection(
             session, payload.finding_id, payload.inspection_id
         )
+    known = _already_registered(session, payload, current_user)
+    if known is not None:
+        return _public(known)
+    try:
+        image = read_upload(payload.s3_key)
+        known = _already_registered(session, payload, current_user, image.sha256)
+        if known is not None:
+            return _public(known)
+        key = file_evidence(
+            image,
+            inspection_id=payload.inspection_id,
+            itp_item_id=payload.itp_item_id,
+        )
+    except EvidenceError as exc:
+        if not exc.missing:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Gone because a parallel try of this same request has just filed it?
+        known = _already_registered(session, payload, current_user)
+        if known is None:
+            raise _conflict(str(exc)) from exc
+        return _public(known)
+    except StorageUnavailable as exc:
+        raise _storage_unavailable() from exc
     photo = Photo(
         inspection_id=payload.inspection_id,
         itp_item_id=payload.itp_item_id,
         finding_id=payload.finding_id,
-        s3_key=payload.s3_key,
+        s3_key=key,
         filename=payload.filename,
-        content_type=payload.content_type,
         uploaded_by=current_email(current_user),
         shot_slot=payload.shot_slot,
         captured_at=payload.captured_at,
     )
+    mark_verified(photo, image, key=key, upload=payload.s3_key)
     session.add(photo)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # The same upload or picture was registered at the same moment.
+        session.rollback()
+        storage.delete_object(key)
+        known = _already_registered(session, payload, current_user, image.sha256)
+        if known is None:
+            raise
+        return _public(known)
+    except Exception:
+        session.rollback()
+        storage.delete_object(key)  # the upload is still there for a retry
+        raise
     session.refresh(photo)
+    # The final copy is on record; the upload itself is no longer needed.
+    storage.delete_object(payload.s3_key)
     return _public(photo)
 
 
@@ -244,6 +345,23 @@ def read_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) ->
     return _public(get_authorized_photo(session, photo_id, current_user))
 
 
+@router.post("/{photo_id}/verify", response_model=PhotoPublic)
+def verify_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) -> Any:
+    """Check the file of a photo that is not verified yet (increment 23).
+
+    The answer is the photo either way: verified, or still not, with the reason
+    in ``verification_error``. The picture itself never changes, so this is
+    allowed on signed and completed records too.
+    """
+    photo = get_authorized_photo(session, photo_id, current_user, roles=WRITE_ROLES)
+    try:
+        verify_existing(session, photo)
+    except StorageUnavailable as exc:
+        raise _storage_unavailable() from exc
+    session.refresh(photo)
+    return _public(photo)
+
+
 @router.delete("/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) -> None:
     photo = get_authorized_photo(session, photo_id, current_user, roles=WRITE_ROLES)
@@ -254,6 +372,7 @@ def delete_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) 
                 select(Photo.shot_slot)
                 .where(Photo.itp_item_id == item.id)
                 .where(Photo.id != photo.id)
+                .where(col(Photo.verified_at).is_not(None))
             ).all()
             slots = {slot for slot in others if slot is not None}
             if not evidence_met(item, len(others), slots):
@@ -261,9 +380,14 @@ def delete_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) 
                     "This line passed with its required photo; set it back to "
                     "pending before removing the last photo"
                 )
-    storage.delete_object(photo.s3_key)
+    keys = [photo.s3_key]
+    if photo.upload_key is not None:
+        keys.append(photo.upload_key)
     session.delete(photo)
     session.commit()
+    # Only now: a delete that did not commit must leave the photo readable.
+    for key in keys:
+        storage.delete_object(key)
 
 
 @router.put("/{photo_id}/tags", response_model=PhotoPublic)

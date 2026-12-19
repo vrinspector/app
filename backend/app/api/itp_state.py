@@ -14,7 +14,8 @@ recorded — and the ITP cannot be completed while any hold line is unreleased.
 Photo evidence (13.6 / 13.8): a line is *evidenced* when its photo rule is
 met — at least one photo for ``photo_required``, a photo in each of the three
 slots for ``photo_set == "three_shot"``. An unevidenced line cannot pass and
-cannot be signed.
+cannot be signed. Only **verified** photos count (increment 23): the server has
+checked the stored file (``app/core/evidence.py``).
 
 Document numbers (13.8): each ITP's ``doc_number`` is
 ``ITP-<project code>-<seq>`` (``app/core/doc_numbers.py``).
@@ -60,7 +61,10 @@ class ItemState:
     signatures: list[ItpSignature] = field(default_factory=list)
     pins: list[ItpPinRef] = field(default_factory=list)
     blocked_by: ItpItem | None = None
+    # Every photo on the line, and those the server has verified. Only verified
+    # photos fill a slot or count as evidence.
     photo_count: int = 0
+    verified_count: int = 0
     shot_slots: set[str] = field(default_factory=set)
 
     @property
@@ -80,7 +84,15 @@ class ItemState:
 
     @property
     def evidenced(self) -> bool:
-        return evidence_met(self.item, self.photo_count, self.shot_slots)
+        return evidence_met(self.item, self.verified_count, self.shot_slots)
+
+    @property
+    def unverified_count(self) -> int:
+        return self.photo_count - self.verified_count
+
+    @property
+    def evidence_gap(self) -> str:
+        return evidence_gap(self.item, self.shot_slots, self.unverified_count)
 
 
 SHOT_LABELS = {
@@ -91,7 +103,7 @@ SHOT_LABELS = {
 
 
 def evidence_met(item: ItpItem, photo_count: int, shot_slots: set[str]) -> bool:
-    """Is the line's photo rule met with these photos on file?"""
+    """Is the line's photo rule met with these (verified) photos on file?"""
     if item.photo_set == "three_shot":
         return all(slot in shot_slots for slot in THREE_SHOT_SLOTS)
     if item.photo_required:
@@ -99,12 +111,19 @@ def evidence_met(item: ItpItem, photo_count: int, shot_slots: set[str]) -> bool:
     return True
 
 
-def evidence_gap(item: ItpItem, shot_slots: set[str]) -> str:
+def evidence_gap(item: ItpItem, shot_slots: set[str], unverified: int = 0) -> str:
     """Plain-language "what photo evidence is missing" for an unevidenced line."""
     if item.photo_set == "three_shot":
         missing = [SHOT_LABELS[s] for s in THREE_SHOT_SLOTS if s not in shot_slots]
-        return "the three-shot photo set (still missing: " + ", ".join(missing) + ")"
-    return "a photo on file"
+        gap = "the three-shot photo set (still missing: " + ", ".join(missing) + ")"
+    else:
+        gap = "a photo on file"
+    if unverified:
+        gap += (
+            f" ({unverified} photo{'s' if unverified != 1 else ''} here not verified "
+            "yet: open it and tap Check photo)"
+        )
+    return gap
 
 
 @dataclass
@@ -216,17 +235,23 @@ def load_itp_states(db: Session, itps: Iterable[ProjectItp]) -> list[ItpState]:
         for link, role in links:
             by_item[link.itp_item_id].roles.append(role)
         photo_counts = db.exec(
-            select(col(Photo.itp_item_id), func.count(col(Photo.id)))
+            select(
+                col(Photo.itp_item_id),
+                func.count(col(Photo.id)),
+                func.count(col(Photo.verified_at)),
+            )
             .where(col(Photo.itp_item_id).in_(item_ids))
             .group_by(col(Photo.itp_item_id))
         ).all()
-        for photo_item_id, count in photo_counts:
+        for photo_item_id, count, verified in photo_counts:
             if photo_item_id is not None:
                 by_item[photo_item_id].photo_count = int(count)
+                by_item[photo_item_id].verified_count = int(verified)
         filled = db.exec(
             select(col(Photo.itp_item_id), col(Photo.shot_slot))
             .where(col(Photo.itp_item_id).in_(item_ids))
             .where(col(Photo.shot_slot).is_not(None))
+            .where(col(Photo.verified_at).is_not(None))
             .distinct()
         ).all()
         for photo_item_id, slot in filled:
@@ -327,6 +352,7 @@ def item_public(state: ItemState) -> ItpItemPublic:
         record_required=item.record_required,
         photo_required=item.photo_required,
         photo_count=state.photo_count,
+        unverified_photo_count=state.unverified_count,
         photo_set=item.photo_set,
         shot_slots=[s for s in THREE_SHOT_SLOTS if s in state.shot_slots],
         evidenced=state.evidenced,

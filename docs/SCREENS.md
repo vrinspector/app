@@ -1549,3 +1549,41 @@ once give one winner; roles differ per project; duplicates; signing),
      whoever runs the database.
 128. **With duplicate entries the older one decides the role**, as before;
      the other is flagged and gives no access unless the first is removed.
+
+## Increment 23 — verified photo evidence (Block 12)
+
+A photo is evidence only after the server has opened the stored file, found a
+complete picture and kept its own copy with a checksum. Taking and uploading
+photos works as before; the check happens during "Saving…".
+
+| Where | What |
+|---|---|
+| Upload tile, offline queue | A file that is missing, empty, cut off, too large or not a photo is refused with the reason. An offline photo stays on the device with Retry, as with any refusal; if storage cannot be reached it waits |
+| Photo viewer | "Original verified (when) · checksum …", or **Not verified** with **Check photo** for inspectors and owners |
+| Thumbnails | A small mark on a photo that is not verified |
+| ITP line | Only verified photos turn "Photo required" into "Photo on file" or fill a three-shot slot; a note says how many are not verified |
+| Sign-off pack | "not verified" under such a photo, and an **Evidence index** at the end listing every original with its SHA-256 |
+| Inspection report | "Not verified" under such a photo |
+| Help | "Verified photos" and the upload troubleshooting card |
+
+Demo: one older photo on the second sample inspection shows the mark and Check
+photo.
+
+Tests: `backend/tests/api/routes/test_verified_photos.py`, the migration test,
+`src/test/verified-photos.test.tsx`, `tests/demo/verified-photos.spec.ts` and
+the three-shot walk in `tests/demo/itp.spec.ts`.
+
+### Decisions for the owner (increment 23)
+
+129. **The same picture cannot be used twice on one ITP line.** It may be used
+     on two different lines (one wide shot can show both); the pack's evidence
+     index then says "Same file as on line N".
+130. **Photos already on record do not count until checked.** One command
+     checks them all at RG-3 (`development.md`). Until then a line that relied
+     on one cannot be passed or signed; lines already signed stay signed.
+131. **Limits:** 30 MB per photo; JPEG, PNG, HEIC, WebP or GIF. HEIC
+     originals are kept and listed in the index, but the PDFs cannot draw them
+     and print "Photo unavailable" (as before this increment).
+132. **The server keeps its own copy instead of relying on S3 versioning**, so
+     nothing has to be switched on in AWS. Uploads that were never saved stay
+     in the bucket, as before; a clean-up rule for them can be set at RG-3.

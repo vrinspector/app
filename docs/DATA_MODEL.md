@@ -120,7 +120,8 @@ SPA's request/response fields (type and length are the rebuild's assumption);
 | public_id | UUID | rebuild |
 | inspection_id | INTEGER FK → inspections CASCADE | contract |
 | finding_id | INTEGER NULL FK → findings SET NULL, indexed (migration `d5a1b7c3e902`) | rebuild (increment 11a: a photo taken in the capture loop is filed under its finding; site photos stay NULL) |
-| s3_key | VARCHAR(512) NOT NULL (`photos/…`, S3 only) | contract |
+| s3_key | VARCHAR(512) NOT NULL (`photos/…`, S3 only; the final copy once verified) | contract |
+| upload_key, sha256, file_size, verified_at, verification_error | see "Verified photo evidence" below | rebuild (increment 23) |
 | filename | VARCHAR(255) | contract |
 | content_type | VARCHAR(100) | rebuild (presign request carries it) |
 | uploaded_by | VARCHAR(255) | contract |
@@ -406,3 +407,17 @@ migration still succeeds (the owner creates it at RG-3, see
 replication role are server settings, not migrations. A test keeps the
 migration's table list, the sync config and the models in step
 (`tests/core/test_powersync_config.py`).
+
+## Verified photo evidence (increment 23, migration `d7f2b9c4e183`)
+
+Additive; no existing row changes. Photos already on record have
+`verified_at` NULL ("not verified") until they are checked. Downgrade refuses
+while any photo is verified, because the checksums would be lost.
+
+| `photos` column | Type | Meaning |
+|---|---|---|
+| `upload_key` | VARCHAR(512) NULL, unique (`uq_photos_upload_key`) | Where the browser uploaded the file; one upload is one photo |
+| `sha256` | VARCHAR(64) NULL | Of the exact bytes checked and kept at `s3_key`. Unique per ITP line (`uq_photos_line_sha256`, partial) |
+| `file_size` | INTEGER NULL | Bytes |
+| `verified_at` | TIMESTAMPTZ NULL | When the server checked the file. Check `ck_photos_verified`: only with a checksum and a size above zero |
+| `verification_error` | VARCHAR(255) NULL | Why the last check failed |

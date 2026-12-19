@@ -420,8 +420,9 @@ def delete_drawing(
     # Pins go with the drawing (FK ON DELETE CASCADE, as in the legacy schema).
     # The S3 object is removed best-effort, matching the increment 04 decision
     # for single photos; the legacy router left it to the bucket lifecycle.
+    # Increment 23: files go only once the rows are really gone.
+    keys = [row.s3_key for row in doomed]
     for row in doomed:
-        storage.delete_object(row.s3_key)
         session.delete(row)
     session.flush()
     if revision_only:
@@ -430,6 +431,8 @@ def delete_drawing(
             previous[0].superseded_at = None
             session.add(previous[0])
     session.commit()
+    for key in keys:
+        storage.delete_object(key)
 
 
 @router.patch(

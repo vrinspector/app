@@ -13,6 +13,27 @@ const DEMO_SCHEME = "demo-s3://"
 
 /** s3_key -> blob URL of the uploaded file (in-memory, lost on reload). */
 const stored = new Map<string, string>()
+/** s3_key -> what the API's check of the file would find (increment 23). */
+const checks = new Map<string, StoredFile>()
+
+export interface StoredFile {
+  size: number
+  type: string
+  sha256: string
+}
+
+export function storedFile(s3Key: string): StoredFile | undefined {
+  return checks.get(s3Key)
+}
+
+async function checksum(file: Blob): Promise<string> {
+  // Only offered on https and localhost; the demo works without it.
+  if (!globalThis.crypto?.subtle) return ""
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer())
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("")
+}
 
 export function demoUploadUrl(s3Key: string): string {
   return `${DEMO_SCHEME}${s3Key}`
@@ -26,6 +47,7 @@ export function forgetStoredFile(s3Key: string): void {
   const url = stored.get(s3Key)
   if (url) URL.revokeObjectURL(url)
   stored.delete(s3Key)
+  checks.delete(s3Key)
 }
 
 export function installFakeS3(): void {
@@ -72,14 +94,24 @@ export function installFakeS3(): void {
           window.setTimeout(tick, 120)
           return
         }
-        if (body instanceof Blob) {
-          forgetStoredFile(key)
-          stored.set(key, URL.createObjectURL(body))
+        const done = () => {
+          Object.defineProperty(this, "status", { value: 200 })
+          Object.defineProperty(this, "readyState", { value: 4 })
+          this.dispatchEvent(new ProgressEvent("load"))
+          this.dispatchEvent(new ProgressEvent("loadend"))
         }
-        Object.defineProperty(this, "status", { value: 200 })
-        Object.defineProperty(this, "readyState", { value: 4 })
-        this.dispatchEvent(new ProgressEvent("load"))
-        this.dispatchEvent(new ProgressEvent("loadend"))
+        if (!(body instanceof Blob)) {
+          done()
+          return
+        }
+        forgetStoredFile(key)
+        stored.set(key, URL.createObjectURL(body))
+        void checksum(body)
+          .catch(() => "")
+          .then((sha256) => {
+            checks.set(key, { size: body.size, type: body.type, sha256 })
+            done()
+          })
       }
       window.setTimeout(tick, 120)
     }

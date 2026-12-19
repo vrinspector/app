@@ -14,6 +14,7 @@ from tests.utils.domain import (
     invite,
 )
 from tests.utils.itp import apply_template, create_area, create_template
+from tests.utils.s3 import browser_put
 
 THREE_SHOT_TEMPLATE: dict[str, Any] = {
     "title": "Rebar",
@@ -149,6 +150,7 @@ def _upload(
         "filename": "a.jpg",
         **extra,
     }
+    browser_put(body["s3_key"])
     if slot is not None:
         body["shot_slot"] = slot
     return client.post(f"{V1}/photos", json=body, headers=h)

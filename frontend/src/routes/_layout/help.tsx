@@ -444,6 +444,15 @@ function Help() {
             or scale card in the frame. Each has its own Take and Upload button;
             the line can pass only when all three are on file.
           </p>
+          <p data-testid="help-verified-photos">
+            <strong>Verified photos.</strong> When you add a photo, the server
+            opens the file, makes sure it is a complete picture, and keeps its
+            own copy that nothing can overwrite, with a checksum (a fingerprint
+            of the file). Only verified photos count as evidence, and the same
+            picture cannot be used twice on one line. A photo added before this
+            rule shows <strong>Not verified</strong>: open it and tap{" "}
+            <strong>Check photo</strong>. It stays on record either way.
+          </p>
           <p>
             Each ITP has a document number such as <strong>ITP-LC4-001</strong>:
             the project's ITP code and a running number. Owners set the code
@@ -471,10 +480,12 @@ function Help() {
           </p>
           <p>
             <strong>Get the current pack</strong> makes the sign-off pack: one
-            PDF of every line, result, photo and signature. A new version is
-            made only when something on it changed, and every version is kept.
-            On a witness or hold point line, <strong>Send notice</strong> emails
-            its signers that the work is coming up, so they can attend.
+            PDF of every line, result, photo and signature, ending with an{" "}
+            <strong>evidence index</strong> that lists every original photo with
+            its checksum. A new version is made only when something on it
+            changed, and every version is kept. On a witness or hold point line,{" "}
+            <strong>Send notice</strong> emails its signers that the work is
+            coming up, so they can attend.
           </p>
         </HelpSection>
 
@@ -709,7 +720,9 @@ function Help() {
             <HelpCard title="A photo does not upload">
               Each photo tile shows its progress and the reason if it failed.
               Tap <strong>Retry</strong> once you have signal again; the
-              original is uploaded at full resolution.
+              original is uploaded at full resolution. If it says the file is
+              empty or not a complete photo, take the photo again. One photo can
+              be up to 30 MB (JPEG, PNG, HEIC, WebP or GIF).
             </HelpCard>
           </div>
         </HelpSection>

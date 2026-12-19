@@ -126,6 +126,8 @@ def _where(line: ItemState, role_id: int) -> tuple[str, str | None]:
     if item.status == "fail":
         return "waiting", "Recorded as failed — waiting for the work to be fixed"
     if item.status == "pass" and not line.evidenced:
+        if line.unverified_count:
+            return "waiting", "Photo evidence still to be checked"
         return "waiting", "Photo evidence still to be added"
     return "ready", None
 

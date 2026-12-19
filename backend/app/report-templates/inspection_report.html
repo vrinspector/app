@@ -165,7 +165,7 @@
   {% for p in photos %}
   <figure class="photo" style="margin:0">
     {% if p.src %}<img src="{{ p.src }}" alt="{{ p.filename }}">{% else %}<div class="missing">Photo unavailable</div>{% endif %}
-    <figcaption class="cap"><div class="f">{{ p.filename }}</div>{{ p.created_at|dt }}{% if p.uploaded_by %} · {{ p.uploaded_by }}{% endif %}</figcaption>
+    <figcaption class="cap"><div class="f">{{ p.filename }}</div>{{ p.created_at|dt }}{% if p.uploaded_by %} · {{ p.uploaded_by }}{% endif %}{% if not p.verified %}<div><strong>Not verified</strong></div>{% endif %}</figcaption>
   </figure>
   {% endfor %}
 </div>

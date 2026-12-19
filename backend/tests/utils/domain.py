@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from tests.utils.auth0 import FakeTenant
+from tests.utils.s3 import browser_put
 
 V1 = settings.API_V1_STR
 
@@ -152,8 +153,11 @@ def upload_photo(
     inspection_id: int,
     filename: str = "IMG_0001.jpg",
     finding_id: int | None = None,
+    data: bytes | None = None,
 ) -> dict[str, Any]:
-    """The SPA's three-step flow: presign → PUT to S3 (skipped) → register.
+    """The SPA's three-step flow: presign → PUT to S3 → register.
+
+    Uploads ``data``, or a new small picture.
 
     ``finding_id`` files the photo under a finding (increment 11a).
     """
@@ -168,6 +172,7 @@ def upload_photo(
     )
     assert r.status_code == 200, r.text
     presign = r.json()
+    browser_put(presign["s3_key"], data)
     r = client.post(
         f"{V1}/photos",
         json={

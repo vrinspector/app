@@ -63,10 +63,10 @@ def test_generate_report_writes_a_versioned_pdf_to_s3(
         json={"resolution_notes": "Bolt installed"},
         headers=h,
     )
-    photo = upload_photo(client, h, i["id"], filename="IMG_0007.jpg")
-    fake_s3.objects[photo["s3_key"]] = (_jpeg(), "image/jpeg")
-    # A second photo whose object is missing from S3 → placeholder, not a failure.
-    upload_photo(client, h, i["id"], filename="IMG_0008.jpg")
+    upload_photo(client, h, i["id"], filename="IMG_0007.jpg", data=_jpeg())
+    # A second photo whose object has gone from S3 → placeholder, not a failure.
+    gone = upload_photo(client, h, i["id"], filename="IMG_0008.jpg")
+    del fake_s3.objects[gone["s3_key"]]
 
     r = client.post(
         f"{V1}/reports/generate", json={"inspection_id": i["id"]}, headers=h
@@ -121,7 +121,7 @@ def test_generate_report_writes_a_versioned_pdf_to_s3(
 
 
 def test_report_html_reflects_the_record(
-    client: TestClient, tenant: FakeTenant
+    client: TestClient, tenant: FakeTenant, fake_s3: FakeS3
 ) -> None:
     """The layout source (before WeasyPrint) carries every field the screen shows."""
     from datetime import UTC, datetime
@@ -143,7 +143,8 @@ def test_report_html_reflects_the_record(
         headers=h,
     )
     client.patch(f"{V1}/inspections/{i['id']}/signoff", headers=h)
-    upload_photo(client, h, i["id"], filename="IMG_0009.jpg")
+    gone = upload_photo(client, h, i["id"], filename="IMG_0009.jpg")
+    del fake_s3.objects[gone["s3_key"]]
 
     with Session(engine) as session:
         inspection = session.get(Inspection, i["id"])
