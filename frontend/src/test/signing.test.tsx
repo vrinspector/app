@@ -43,11 +43,13 @@ vi.mock("@/components/Signing/SignaturePad", () => ({
 const api = vi.hoisted(() => ({
   openSigningLink: vi.fn(),
   submitSignature: vi.fn(),
+  openSigningPhoto: vi.fn(),
 }))
 vi.mock("@/client", () => ({
   SignoffService: {
     openSigningLink: api.openSigningLink,
     submitSignature: api.submitSignature,
+    openSigningPhoto: api.openSigningPhoto,
   },
 }))
 
@@ -94,6 +96,17 @@ const session = (extra: Record<string, unknown> = {}) => ({
         line(1, {
           result_label: "Approved with conditions",
           conditions: "Re-tie two bars at C7",
+          photo_count: 1,
+          photos: [
+            {
+              id: 41,
+              shot_slot: "closeup",
+              sha256: "a".repeat(64),
+              captured_at: null,
+              filename: "bars.jpg",
+            },
+          ],
+          drawings: ["S-201 rev C"],
         }),
         line(2, {
           status: "pending",
@@ -108,6 +121,8 @@ const session = (extra: Record<string, unknown> = {}) => ({
   waiting_count: 1,
   signed_count: 0,
   pack_url: "https://s3.test/packs/itps/3/v1.pdf",
+  review_id: "7f1c0a52-0000-4000-8000-000000000001",
+  review_digest: "b".repeat(64),
   ...extra,
 })
 
@@ -132,6 +147,7 @@ function renderAt(path: string) {
 beforeEach(() => {
   api.openSigningLink.mockReset()
   api.submitSignature.mockReset()
+  api.openSigningPhoto.mockReset()
 })
 
 describe("signing page", () => {
@@ -165,6 +181,19 @@ describe("signing page", () => {
     expect(
       screen.getByRole("link", { name: /Download the full pack/ }),
     ).toHaveAttribute("href", "https://s3.test/packs/itps/3/v1.pdf")
+    // The drawing revision and the photos of a line to sign, via the link.
+    expect(within(lines[0]).getByText(/S-201 rev C/)).toBeInTheDocument()
+    api.openSigningPhoto.mockResolvedValue({
+      data: { url: "https://s3.test/photos/verified/41.jpg" },
+    })
+    await user.click(within(lines[0]).getByTestId("sign-photos-toggle"))
+    expect(await within(lines[0]).findByAltText("bars.jpg")).toHaveAttribute(
+      "src",
+      "https://s3.test/photos/verified/41.jpg",
+    )
+    expect(api.openSigningPhoto).toHaveBeenCalledWith({
+      path: { token: "tok-123", photo_id: 41 },
+    })
     await user.click(screen.getByText("Show all 3 lines of this ITP"))
     expect(screen.getAllByTestId("sign-line")).toHaveLength(3)
 
@@ -194,6 +223,8 @@ describe("signing page", () => {
         confirm: true,
         gps_lat: null,
         gps_lng: null,
+        review_id: "7f1c0a52-0000-4000-8000-000000000001",
+        review_digest: "b".repeat(64),
       },
     })
   })
@@ -223,12 +254,46 @@ describe("signing page", () => {
     expect(screen.queryByTestId("sign-form")).toBeNull()
   })
 
+  it("shows what changed, reloads the lines and asks for a new review", async () => {
+    api.openSigningLink.mockResolvedValue({ data: session() })
+    api.submitSignature.mockRejectedValue(
+      new AxiosError("changed", "ERR_BAD_REQUEST", undefined, undefined, {
+        status: 409,
+        statusText: "Conflict",
+        data: {
+          detail: {
+            message: "Something changed after you opened this page.",
+            changes: [
+              "ITP-CH-RNG-001 line 1 “Line 1”: the conditions changed.",
+            ],
+          },
+        },
+        headers: {},
+        config: {} as never,
+      }),
+    )
+    const user = userEvent.setup()
+    renderAt("/sign/tok")
+    await user.type(await screen.findByTestId("signer-name"), "M")
+    await user.click(screen.getByText("draw signature"))
+    await user.click(screen.getByTestId("sign-confirm"))
+    await user.click(screen.getByLabelText(/Add my location/))
+    await user.click(screen.getByTestId("sign-submit"))
+    const changed = await screen.findByTestId("sign-changed")
+    expect(changed).toHaveTextContent("nothing was signed")
+    expect(changed).toHaveTextContent("the conditions changed")
+    // The page loads the lines again and the review box must be ticked again.
+    await waitFor(() => expect(api.openSigningLink).toHaveBeenCalledTimes(2))
+    expect(screen.getByTestId("sign-confirm")).not.toBeChecked()
+    expect(screen.getByTestId("sign-submit")).toBeDisabled()
+  })
+
   it("shows the API's reason when signing is refused", async () => {
     api.openSigningLink.mockResolvedValue({ data: session() })
     api.submitSignature.mockRejectedValue(
       new AxiosError("no", "ERR_BAD_REQUEST", undefined, undefined, {
-        status: 409,
-        statusText: "Conflict",
+        status: 422,
+        statusText: "Unprocessable",
         data: { detail: "Nothing is ready for your signature yet." },
         headers: {},
         config: {} as never,

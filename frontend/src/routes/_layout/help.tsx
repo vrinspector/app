@@ -408,7 +408,10 @@ function Help() {
           <p>
             Record each line with <strong>Pass</strong>, <strong>Fail</strong>{" "}
             or <strong>N/A</strong>. A hold point stops the lines after it until
-            every required role has signed it; owners sign for roles without a
+            every required role has signed it. A hold point is released only by
+            the signer named on its role (add their email under{" "}
+            <strong>Sign-off roles</strong>), and never by the person who
+            recorded its result. On other lines, owners sign for roles without a
             signer email, and a role with an email is signed by that person from
             their own login. An ITP can be marked complete once every line is
             recorded, nothing has failed and every hold point is released.{" "}
@@ -468,14 +471,18 @@ function Help() {
             ITP's <strong>Sign-off</strong> tab, or at the bottom of an area,{" "}
             <strong>Email signing links</strong> sends each signer whose lines
             are ready a link that works once, for 14 days. They open it on any
-            phone, review the lines waiting for them, draw their signature and
-            sign every ready line in one go; the signature is stamped with the
-            time, the weather at the site and, if they allow it, their location.
-            An area's link covers all of that area's ITPs, so a signer can do a
-            whole floor or lot in one visit. <strong>Remind</strong> sends a
-            fresh link (the old one stops working); <strong>Withdraw</strong>{" "}
-            cancels a link. A role needs a signer email under{" "}
-            <strong>Sign-off roles</strong>, or use{" "}
+            phone, review the lines waiting for them (with their photos and
+            drawing revisions), draw their signature and sign those lines in one
+            go; the signature is stamped with the time, the weather at the site
+            and, if they allow it, their location. The signature covers exactly
+            what they reviewed: if a line, photo or condition changes while the
+            page is open, nothing is signed and the page shows what changed so
+            they can review it again. Lines that a signed hold point unlocks
+            need a new link. An area's link covers all of that area's ITPs, so a
+            signer can do a whole floor or lot in one visit.{" "}
+            <strong>Remind</strong> sends a fresh link (the old one stops
+            working); <strong>Withdraw</strong> cancels a link. A role needs a
+            signer email under <strong>Sign-off roles</strong>, or use{" "}
             <strong>Send to one person</strong>.
           </p>
           <p>

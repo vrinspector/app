@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core.itp import TemplateError, parse_template_body
-from tests.utils.auth0 import FakeTenant
-from tests.utils.domain import OWNER, V1, create_project, headers
-from tests.utils.itp import apply_template, create_template
+from tests.utils.auth0 import DEFAULT_EMAIL, FakeTenant
+from tests.utils.domain import OWNER, V1, create_project, headers, invite
+from tests.utils.itp import apply_template, create_template, name_signer, sign_line
 
 RELEASE_TEMPLATE: dict[str, Any] = {
     "title": "Pour",
@@ -51,7 +51,7 @@ def _setup(client: TestClient, tenant: FakeTenant) -> dict[str, Any]:
     template = create_template(client, oh, body=RELEASE_TEMPLATE)
     itp = apply_template(client, oh, project["id"], template["id"])
     items = {i["element_name"]: i for i in itp["items"]}
-    return {"oh": oh, "itp": itp, "items": items}
+    return {"oh": oh, "itp": itp, "items": items, "project": project}
 
 
 def test_parser_reads_result_scale_and_label() -> None:
@@ -154,10 +154,11 @@ def test_conditional_release_is_signed_releases_the_hold_and_then_is_frozen(
         url, json={"status": "pass", "conditions": "Clean joint"}, headers=oh
     )
     assert r.status_code == 200
+    # Decision A: someone other than the recorder, named on each role, signs.
+    invite(client, oh, s["project"]["id"], DEFAULT_EMAIL, "viewer")
     for role in release["required_roles"]:
-        r = client.post(
-            f"{url}/signatures", json={"signoff_role_id": role["id"]}, headers=oh
-        )
+        name_signer(client, oh, role["id"], DEFAULT_EMAIL)
+        r = sign_line(client, headers(tenant), release["id"], role["id"])
         assert r.status_code == 201, r.text
 
     itp = client.get(f"{V1}/itps/{s['itp']['id']}", headers=oh).json()

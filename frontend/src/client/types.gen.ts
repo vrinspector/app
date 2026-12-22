@@ -1392,6 +1392,14 @@ export type ItpItemPublic = {
      * Pins
      */
     pins: Array<ItpPinRef>;
+    /**
+     * Result Recorded By
+     */
+    result_recorded_by?: string | null;
+    /**
+     * Review Digest
+     */
+    review_digest?: string | null;
 };
 
 /**
@@ -1496,6 +1504,10 @@ export type ItpPinRef = {
      * Status
      */
     status: string;
+    /**
+     * Drawing Revision
+     */
+    drawing_revision?: string | null;
 };
 
 /**
@@ -1532,6 +1544,10 @@ export type ItpSignatureCreate = {
      * Signer Name
      */
     signer_name?: string | null;
+    /**
+     * Review Digest
+     */
+    review_digest?: string | null;
     /**
      * Gps Lat
      */
@@ -2907,6 +2923,14 @@ export type SignLine = {
      * Waiting Reason
      */
     waiting_reason: string | null;
+    /**
+     * Photos
+     */
+    photos?: Array<SignPhoto>;
+    /**
+     * Drawings
+     */
+    drawings?: Array<string>;
 };
 
 /**
@@ -3064,6 +3088,44 @@ export type SignPackPublic = {
 };
 
 /**
+ * SignPhoto
+ *
+ * A verified evidence photo, as the external signer sees it.
+ */
+export type SignPhoto = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Shot Slot
+     */
+    shot_slot: string | null;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Captured At
+     */
+    captured_at: string | null;
+    /**
+     * Filename
+     */
+    filename: string | null;
+};
+
+/**
+ * SignPhotoUrl
+ */
+export type SignPhotoUrl = {
+    /**
+     * Url
+     */
+    url: string;
+};
+
+/**
  * SignResult
  */
 export type SignResult = {
@@ -3089,6 +3151,10 @@ export type SignResult = {
      * Still Waiting
      */
     still_waiting: number;
+    /**
+     * Now Ready
+     */
+    now_ready?: number;
 };
 
 /**
@@ -3151,6 +3217,14 @@ export type SignSessionPublic = {
      * Pack Url
      */
     pack_url?: string | null;
+    /**
+     * Review Id
+     */
+    review_id?: string | null;
+    /**
+     * Review Digest
+     */
+    review_digest?: string | null;
 };
 
 /**
@@ -3177,6 +3251,14 @@ export type SignSubmit = {
      * Gps Lng
      */
     gps_lng?: number | null;
+    /**
+     * Review Id
+     */
+    review_id?: string | null;
+    /**
+     * Review Digest
+     */
+    review_digest?: string | null;
 };
 
 /**
@@ -6290,6 +6372,40 @@ export type signoffSubmitSignatureResponses = {
 };
 
 export type signoffSubmitSignatureResponse = signoffSubmitSignatureResponses[keyof signoffSubmitSignatureResponses];
+
+export type signoffOpenSigningPhotoData = {
+    body?: never;
+    path: {
+        /**
+         * Token
+         */
+        token: string;
+        /**
+         * Photo Id
+         */
+        photo_id: number;
+    };
+    query?: never;
+    url: '/api/v1/sign/{token}/photos/{photo_id}';
+};
+
+export type signoffOpenSigningPhotoErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type signoffOpenSigningPhotoError = signoffOpenSigningPhotoErrors[keyof signoffOpenSigningPhotoErrors];
+
+export type signoffOpenSigningPhotoResponses = {
+    /**
+     * Successful Response
+     */
+    200: SignPhotoUrl;
+};
+
+export type signoffOpenSigningPhotoResponse = signoffOpenSigningPhotoResponses[keyof signoffOpenSigningPhotoResponses];
 
 export type aiReadStatusData = {
     body?: never;

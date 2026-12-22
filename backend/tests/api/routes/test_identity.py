@@ -34,7 +34,7 @@ from tests.utils.domain import (
     upload_drawing,
     upload_photo,
 )
-from tests.utils.itp import apply_template, create_template
+from tests.utils.itp import apply_template, create_template, review_digest
 
 IMPOSTOR = {
     "sub": "google-oauth2|someone-else",
@@ -311,10 +311,12 @@ def test_in_app_signing_needs_the_named_verified_account(
     assert _listed_projects(client, headers(tenant)) == [pid]
     assert _listed_projects(client, headers(tenant, VIEWER)) == [pid]
 
+    digest = review_digest(client, owner_h, item["id"])
+
     def sign(h: dict[str, str]) -> Any:
         return client.post(
             f"{V1}/itp-items/{item['id']}/signatures",
-            json={"signoff_role_id": role["id"]},
+            json={"signoff_role_id": role["id"], "review_digest": digest},
             headers=h,
         )
 

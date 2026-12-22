@@ -328,8 +328,9 @@ New routes (`app/api/routes/signoff.py`; PRD v2.63 §5), no legacy counterpart:
 | `GET /itps/{id}/packs`, `GET /areas/{id}/packs` | any member | pack versions, newest first, each with a presigned `download_url` |
 | `POST /itps/{id}/packs`, `POST /areas/{id}/packs` | any member | the current pack; renders version *n+1* only if something on it changed (`regenerated`) |
 | `POST /itp-items/{id}/witness-notice` | owner, inspector | `{planned_for?, message?}` → emails the line's signers (witness and hold points only; once a minute) |
-| `GET /sign/{token}` | **no account** | what the link signs: project, role, every line with `sign_state` ready / signed / waiting and the reason, `pack_url`; 404 unknown, 410 used / expired / withdrawn / replaced |
-| `POST /sign/{token}` | **no account** | `{signer_name, signature_png (PNG data URL), confirm: true, gps_lat?, gps_lng?}` → signs every ready line once (plus one pack-level signature per ITP), uses the link up; 409 if nothing is ready (the link still works) |
+| `GET /sign/{token}` | **no account** | what the link signs: project, role, every line with `sign_state` ready / signed / waiting and the reason, `pack_url`; since increment 24 also `review_id` + `review_digest` (null while nothing is ready) and, on the signer's lines, `photos` and `drawings`; 404 unknown, 410 used / expired / withdrawn / replaced |
+| `POST /sign/{token}` | **no account** | `{signer_name, signature_png (PNG data URL), confirm: true, gps_lat?, gps_lng?, review_id, review_digest}` → signs exactly the reviewed lines once (plus one pack-level signature per ITP), uses the link up; 409 `{message, changes}` if anything changed (nothing signed, the link still works); 422 without a review |
+| `GET /sign/{token}/photos/{id}` | **no account** | increment 24: `{url}` short-lived link to one verified photo of a line that needs the link's role; 404 otherwise, 410 once the link stops working |
 
 Rules: tokens are 256 random bits (`secrets.token_urlsafe(32)`), stored only
 as SHA-256; single use; 14 days (`SIGN_LINK_DAYS`); one live link per role
@@ -455,6 +456,35 @@ again cannot change a registered photo.
 - Packs end with an evidence index of every original: line, name, taken /
   uploaded, SHA-256, and whether another line uses the same file.
 - Photo and drawing files are deleted only after the database commit.
+
+## Signatures cover exactly what was reviewed (increment 24)
+
+`app/core/review.py`. A **review** (`sign_reviews`) is the server's record of
+what a signer was shown: for each ready line its criteria, result, measured
+value and limits, conditions, notes, who recorded the result, roles, linked
+drawing revisions and the SHA-256 of every verified photo, plus the digest of
+all of that.
+
+| Step | What happens |
+|---|---|
+| `GET /sign/{token}` | Writes a review of the link's ready lines (reuses the link's last one when nothing changed) and returns its `review_id` and `review_digest` |
+| `POST /sign/{token}` | Locks the link, then every line of its ITPs; rebuilds the review from the database. Identical → signs exactly those lines and stores `review_id` on each signature. Different → 409 `{"detail": {"message", "changes": [...]}}`, nothing written |
+| Lines a signed hold point releases | Not signed in the same visit (they were not reviewed). `SignResult.now_ready` counts them; they need a new link |
+| `ItpItemPublic.review_digest` | Digest of the same snapshot for one line |
+| `POST /itp-items/{id}/signatures` | Takes `review_digest`; 422 without it, 409 if the line changed. Locks the line while checking and signing, so two requests at once give one signature. Writes a review (`method: in_app`) and keeps it on the signature |
+| `PUT /itp-items/{id}` | Locks the line too, and records who recorded the result (`result_recorded_by`, shown on `ItpItemPublic`) whenever status, value or conditions change |
+
+**Decision A (hold points).** Only the signer named on the role releases a
+hold point, never whoever recorded its result:
+
+- In the app: 409 when the role has no signer email (no owner stand-in on a
+  hold line; other lines keep it), 403 for anyone but the named signer, 403
+  "You recorded this result" for the recorder, 409 "record it again" when the
+  recorder is unknown (lines recorded before increment 24). Recording the same
+  result again (`{"status": <same>}`) names the recorder.
+- By link: the same rules make the line *waiting* with the reason, so a link
+  to a stand-in address (`signer_email` other than the role's) or to the
+  recorder cannot release it.
 
 ## Authorization (carried over from the July 2026 hardening)
 

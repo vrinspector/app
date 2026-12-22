@@ -17,7 +17,7 @@ from tests.utils.domain import (
     headers,
     invite,
 )
-from tests.utils.itp import apply_template, create_template
+from tests.utils.itp import apply_template, create_template, name_signer, sign_line
 from tests.utils.s3 import browser_put
 
 EVIDENCE_TEMPLATE: dict[str, Any] = {
@@ -195,13 +195,9 @@ def test_photo_required_blocks_pass_and_signing(
         client.delete(f"{V1}/photos/{second['id']}", headers=s["ih"]).status_code == 204
     )
 
-    # Sign both roles (owner signs roles without an email): hold released.
-    roles = {r["role_name"]: r["id"] for r in spacing["required_roles"]}
-    for role_id in roles.values():
-        r = client.post(
-            f"{url}/signatures", json={"signoff_role_id": role_id}, headers=s["oh"]
-        )
-        assert r.status_code == 201, r.text
+    # Sign both roles (the owner is named on both; the inspector recorded the
+    # result): hold released.
+    _release(client, s, spacing)
     itp = client.get(f"{V1}/itps/{s['itp']['id']}", headers=s["oh"]).json()
     assert itp["items"][0]["released"] is True
 
@@ -209,6 +205,14 @@ def test_photo_required_blocks_pass_and_signing(
     assert _upload(client, s["ih"], spacing["id"]).status_code == 409
     r = client.delete(f"{V1}/photos/{photo['id']}", headers=s["oh"])
     assert r.status_code == 409 and "signed" in r.json()["detail"]
+
+
+def _release(client: TestClient, s: dict[str, Any], line: dict[str, Any]) -> None:
+    """Name the owner on every role of the hold line and sign them all."""
+    for role in line["required_roles"]:
+        name_signer(client, s["oh"], role["id"], OWNER["email"])
+        r = sign_line(client, s["oh"], line["id"], role["id"])
+        assert r.status_code == 201, r.text
 
 
 def test_signing_needs_the_photo_still_on_file(
@@ -223,9 +227,8 @@ def test_signing_needs_the_photo_still_on_file(
     with engine.begin() as conn:
         conn.execute(text("DELETE FROM photos WHERE id = :id"), {"id": photo["id"]})
     role_id = spacing["required_roles"][0]["id"]
-    r = client.post(
-        f"{url}/signatures", json={"signoff_role_id": role_id}, headers=s["oh"]
-    )
+    name_signer(client, s["oh"], role_id, OWNER["email"])
+    r = sign_line(client, s["oh"], spacing["id"], role_id)
     assert r.status_code == 409 and "photo on file" in r.json()["detail"]
 
 
@@ -259,12 +262,7 @@ def test_measured_values(client: TestClient, tenant: FakeTenant) -> None:
     client.put(
         f"{V1}/itp-items/{spacing['id']}", json={"status": "pass"}, headers=s["ih"]
     )
-    for role in spacing["required_roles"]:
-        client.post(
-            f"{V1}/itp-items/{spacing['id']}/signatures",
-            json={"signoff_role_id": role["id"]},
-            headers=s["oh"],
-        )
+    _release(client, s, spacing)
 
     def put(name: str, body: dict[str, Any]) -> Any:
         return client.put(

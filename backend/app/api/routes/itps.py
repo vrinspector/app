@@ -87,6 +87,8 @@ from app.api.itp_state import (
     item_public,
     itp_public,
     itp_summary,
+    line_digest,
+    line_snapshot,
     load_itp_state,
     load_itp_states,
     signature_public,
@@ -96,7 +98,8 @@ from app.core.config import settings
 from app.core.itp import DEFAULT_ROLES, TemplateError, parse_template_body
 from app.core.itp_library import seed_starter_library
 from app.core.packs import regenerate_in_background
-from app.core.signing import weather_stamp
+from app.core.review import save_review
+from app.core.signing import SELF_RELEASE, hold_release_problem, weather_stamp
 from app.models import (
     ItpItem,
     ItpItemPublic,
@@ -720,6 +723,11 @@ def delete_project_itp(
 # ── Lines: record results, sign off ─────────────────────────────────────────
 
 
+def lock_item(db: Session, item_id: int) -> None:
+    """Hold the line's row until the transaction ends (increment 24)."""
+    db.exec(select(ItpItem.id).where(ItpItem.id == item_id).with_for_update()).one()
+
+
 def _ensure_recordable(state: Any) -> None:
     if state.blocked_by is not None:
         raise conflict(
@@ -797,8 +805,13 @@ def update_itp_item(
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
     _ensure_editable(itp)
+    # Increment 24: a signature being written for this line waits for this
+    # change (or this change waits for it), never half-and-half.
+    lock_item(session, item_id)
+    session.refresh(item)
     state = load_itp_state(session, itp).item(item_id)
     new_status = updates.get("status")
+    before = (item.status, item.measured_value, item.conditions)
     if "measured_value" in updates:
         value = normalise_measured_value(item, updates["measured_value"])
         if value != item.measured_value:
@@ -808,6 +821,16 @@ def update_itp_item(
         _apply_release(item, state, updates)
     elif updates.get("conditions"):
         raise unprocessable("Only a release line takes conditions")
+    # Recording the same result again names who recorded it, for a line
+    # recorded before the app kept that (a hold point waits for it).
+    record_again = (
+        new_status is not None
+        and new_status == item.status
+        and item.status != "pending"
+        and not (item.result_recorded_by or item.result_recorded_by_sub)
+    )
+    if record_again:
+        _ensure_recordable(state)
     if new_status is not None and new_status != item.status:
         _ensure_recordable(state)
         if new_status == "pass" and not state.evidenced:
@@ -823,6 +846,12 @@ def update_itp_item(
             session.add(itp)
     if "notes" in updates:
         item.notes = updates["notes"]
+    if record_again or (item.status, item.measured_value, item.conditions) != before:
+        # Decision A: whoever records a result cannot release its hold point.
+        recorded = item.status != "pending"
+        item.result_recorded_by = current_email(current_user) if recorded else None
+        item.result_recorded_by_sub = current_user.sub if recorded else None
+        item.result_recorded_at = datetime.now(UTC) if recorded else None
     item.updated_at = datetime.now(UTC)
     session.add(item)
     session.commit()
@@ -849,11 +878,21 @@ def sign_itp_item(
     can sign); a role without one is signed by a project owner. External
     no-account links are increment 14 (``signoff.py``). Increment 14 adds the
     weather stamp and refreshes the sign-off pack in the background.
+
+    Increment 24: the request carries the line's ``review_digest`` as the
+    signer saw it; a line that changed since is refused (409) and nothing is
+    signed. The reviewed line is stored with the signature. A hold point
+    (decision A) is released only by the signer named on the role, never by
+    whoever recorded its result, and not while that recorder is unknown.
     """
     item, itp = get_authorized_itp_item(session, item_id, current_user)
     member = require_project_member(session, itp.project_id, current_user)
     if itp.status == "voided":
         raise conflict("This ITP is voided")
+    # Increment 24: check and sign with the line locked, so the line cannot
+    # change, gain a photo or be signed twice between the check and the commit.
+    lock_item(session, item_id)
+    session.refresh(item)
     state = load_itp_state(session, itp).item(item_id)
     role = next((r for r in state.roles if r.id == payload.signoff_role_id), None)
     if role is None:
@@ -870,6 +909,11 @@ def sign_itp_item(
     if item.status == "pass" and not state.evidenced:
         gap = state.evidence_gap
         raise conflict(f"This line needs {gap} before it can be signed")
+    if item.classification == "hold" and not role.signer_email:
+        # Decision A: no owner stand-in for a hold point.
+        raise conflict(
+            hold_release_problem(state, role, email=None) or "Name a signer first"
+        )
     if role.signer_email:
         if not is_named_signer(
             session, itp.project_id, current_user, role.signer_email
@@ -878,6 +922,12 @@ def sign_itp_item(
             if not current_user.email_verified:
                 detail += "; your email address is not verified yet"
             raise HTTPException(status_code=403, detail=detail)
+        problem = hold_release_problem(
+            state, role, email=current_email(current_user), sub=current_user.sub
+        )
+        if problem is not None:
+            code = 403 if problem == SELF_RELEASE else 409
+            raise HTTPException(status_code=code, detail=problem)
     elif member.role not in MANAGE_ROLES:
         raise HTTPException(
             status_code=403,
@@ -886,6 +936,23 @@ def sign_itp_item(
                 "for it, or add the signer's email to the role"
             ),
         )
+    if not payload.review_digest:
+        raise unprocessable("Open the line again and review it before signing")
+    if payload.review_digest != line_digest(state):
+        raise conflict(
+            "This line changed after you opened it, so it was not signed. "
+            "Review it again, then sign."
+        )
+    snapshot = [line_snapshot(state)]
+    review = save_review(
+        session,
+        project_id=itp.project_id,
+        role_id=role.id,
+        role_name=role.role_name,
+        method="in_app",
+        content=snapshot,
+        reviewed_by=current_email(current_user),
+    )
     signature = ItpSignature(
         project_itp_id=itp.id or 0,
         itp_item_id=item.id,
@@ -903,6 +970,7 @@ def sign_itp_item(
         if payload.gps_lng is not None
         else None,
         weather=weather_stamp(session.get(Project, itp.project_id)),
+        review_id=review.id,
     )
     session.add(signature)
     if itp.status == "not_started":

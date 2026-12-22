@@ -13,7 +13,13 @@ from tests.utils.domain import (
     headers,
     invite,
 )
-from tests.utils.itp import apply_template, create_area, create_template
+from tests.utils.itp import (
+    apply_template,
+    create_area,
+    create_template,
+    name_signer,
+    sign_line,
+)
 from tests.utils.s3 import browser_put
 
 THREE_SHOT_TEMPLATE: dict[str, Any] = {
@@ -219,8 +225,22 @@ def test_three_shot_set(client: TestClient, tenant: FakeTenant) -> None:
     r = client.delete(f"{V1}/photos/{context.json()['id']}", headers=oh)
     assert r.status_code == 409
 
-    role_id = rebar["required_roles"][0]["id"]
-    r = client.post(f"{url}/signatures", json={"signoff_role_id": role_id}, headers=oh)
+    _sign_as_other(client, tenant, oh, project["id"], rebar)
+
+
+def _sign_as_other(
+    client: TestClient,
+    tenant: FakeTenant,
+    oh: dict[str, str],
+    project_id: int,
+    line: dict[str, Any],
+) -> None:
+    """The owner recorded the hold line; someone else, named on the role,
+    releases it (decision A)."""
+    role_id = line["required_roles"][0]["id"]
+    invite(client, oh, project_id, DEFAULT_EMAIL, "viewer")
+    name_signer(client, oh, role_id, DEFAULT_EMAIL)
+    r = sign_line(client, headers(tenant), line["id"], role_id)
     assert r.status_code == 201, r.text
 
 
@@ -247,6 +267,4 @@ def test_three_shot_set_is_checked_again_at_signing(
     assert r.status_code == 409 and "Intermediate" in r.json()["detail"]
     # … and N/A needs no photos, but cannot be signed into a pass either.
     assert client.put(url, json={"status": "na"}, headers=oh).status_code == 200
-    role_id = rebar["required_roles"][0]["id"]
-    r = client.post(f"{url}/signatures", json={"signoff_role_id": role_id}, headers=oh)
-    assert r.status_code == 201, r.text
+    _sign_as_other(client, tenant, oh, project["id"], rebar)

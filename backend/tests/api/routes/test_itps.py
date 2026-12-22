@@ -16,7 +16,15 @@ from tests.utils.domain import (
     invite,
     upload_drawing,
 )
-from tests.utils.itp import CONCRETE_POUR, apply_template, create_area, create_template
+from tests.utils.itp import (
+    CONCRETE_POUR,
+    apply_template,
+    create_area,
+    create_template,
+    name_signer,
+    review_digest,
+    sign_line,
+)
 
 
 def _setup(client: TestClient, tenant: FakeTenant) -> dict[str, Any]:
@@ -281,6 +289,7 @@ def test_hold_point_blocks_until_every_required_role_signs(
             f"{V1}/itp-items/{items[name]['id']}/signatures",
             json={
                 "signoff_role_id": roles[role]["id"],
+                "review_digest": review_digest(client, s["oh"], items[name]["id"]),
                 "gps_lat": 34.1,
                 "gps_lng": -82.2,
             },
@@ -292,9 +301,16 @@ def test_hold_point_blocks_until_every_required_role_signs(
     assert r.status_code == 409 and "Pass or N/A" in r.json()["detail"]
     assert put("rebar", {"status": "pass"}).status_code == 200
 
-    # Role without an email: only an owner signs it.
+    # Decision A: a hold point is released only by the signer named on the
+    # role (no owner stand-in) …
+    r = sign("rebar", "Site engineer", s["oh"])
+    assert r.status_code == 409 and "signer named on the role" in r.json()["detail"]
+    # … and never by whoever recorded the result.
+    site = roles["Site engineer"]["id"]
+    name_signer(client, s["oh"], site, DEFAULT_EMAIL)
     r = sign("rebar", "Site engineer", s["ih"])
-    assert r.status_code == 403 and "project owner" in r.json()["detail"]
+    assert r.status_code == 403 and "You recorded this result" in r.json()["detail"]
+    name_signer(client, s["oh"], site, OWNER["email"])
     r = sign("rebar", "Site engineer", s["oh"])
     assert r.status_code == 201, r.text
     sig = r.json()
@@ -313,10 +329,8 @@ def test_hold_point_blocks_until_every_required_role_signs(
     assert r.status_code == 403 and VIEWER["email"] in r.json()["detail"]
 
     # Not a required role of this line → 422.
-    r = client.post(
-        f"{V1}/itp-items/{items['formwork']['id']}/signatures",
-        json={"signoff_role_id": roles["Site engineer"]["id"]},
-        headers=s["oh"],
+    r = sign_line(
+        client, s["oh"], items["formwork"]["id"], roles["Site engineer"]["id"]
     )
     assert r.status_code == 422
 
@@ -461,6 +475,7 @@ def test_pins_link_to_itp_items_both_ways(
             "label": "S3 slab",
             "tag_number": None,
             "status": "not_started",
+            "drawing_revision": None,
         }
     ]
 

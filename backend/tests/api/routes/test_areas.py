@@ -12,7 +12,13 @@ from tests.utils.domain import (
     headers,
     invite,
 )
-from tests.utils.itp import apply_template, create_area, create_template
+from tests.utils.itp import (
+    apply_template,
+    create_area,
+    create_template,
+    name_signer,
+    sign_line,
+)
 
 
 def test_areas_add_bulk_rename_reorder_nest(
@@ -103,16 +109,20 @@ def test_delete_area_keeps_unsigned_itps_and_refuses_signed(
     unsigned = apply_template(client, oh, pid, template["id"], area_id=lot1["id"])
     signed = apply_template(client, oh, pid, template["id"], area_id=lot2["id"])
 
-    # Sign the hold point of Lot 2's ITP (owner signs roles without an email).
+    # Sign the hold point of Lot 2's ITP: an inspector records it, the owner
+    # (named on the role) releases it.
+    invite(client, oh, pid, DEFAULT_EMAIL, "inspector")
     rebar = next(i for i in signed["items"] if i["element_name"] == "rebar")
-    client.put(f"{V1}/itp-items/{rebar['id']}", json={"status": "pass"}, headers=oh)
-    role = rebar["required_roles"][0]
-    r = client.post(
-        f"{V1}/itp-items/{rebar['id']}/signatures",
-        json={"signoff_role_id": role["id"]},
-        headers=oh,
+    r = client.put(
+        f"{V1}/itp-items/{rebar['id']}",
+        json={"status": "pass"},
+        headers=headers(tenant),
     )
-    assert r.status_code == 201
+    assert r.status_code == 200, r.text
+    role = rebar["required_roles"][0]
+    name_signer(client, oh, role["id"], OWNER["email"])
+    r = sign_line(client, oh, rebar["id"], role["id"])
+    assert r.status_code == 201, r.text
     rolled = {
         a["id"]: a for a in client.get(f"{V1}/projects/{pid}/areas", headers=oh).json()
     }

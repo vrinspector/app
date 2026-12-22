@@ -21,9 +21,12 @@ Document numbers (13.8): each ITP's ``doc_number`` is
 ``ITP-<project code>-<seq>`` (``app/core/doc_numbers.py``).
 """
 
+import hashlib
+import json
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import func
 from sqlmodel import Session, col, select
@@ -66,6 +69,9 @@ class ItemState:
     photo_count: int = 0
     verified_count: int = 0
     shot_slots: set[str] = field(default_factory=set)
+    # Increment 24: the verified photos themselves (id order), for the review
+    # snapshot a signer signs against.
+    evidence: list[Photo] = field(default_factory=list)
 
     @property
     def missing_roles(self) -> list[SignoffRole]:
@@ -247,16 +253,18 @@ def load_itp_states(db: Session, itps: Iterable[ProjectItp]) -> list[ItpState]:
             if photo_item_id is not None:
                 by_item[photo_item_id].photo_count = int(count)
                 by_item[photo_item_id].verified_count = int(verified)
-        filled = db.exec(
-            select(col(Photo.itp_item_id), col(Photo.shot_slot))
+        verified_photos = db.exec(
+            select(Photo)
             .where(col(Photo.itp_item_id).in_(item_ids))
-            .where(col(Photo.shot_slot).is_not(None))
             .where(col(Photo.verified_at).is_not(None))
-            .distinct()
+            .order_by(col(Photo.id))
         ).all()
-        for photo_item_id, slot in filled:
-            if photo_item_id is not None and slot is not None:
-                by_item[photo_item_id].shot_slots.add(slot)
+        for photo in verified_photos:
+            if photo.itp_item_id is None:  # pragma: no cover - filtered above
+                continue
+            by_item[photo.itp_item_id].evidence.append(photo)
+            if photo.shot_slot is not None:
+                by_item[photo.itp_item_id].shot_slots.add(photo.shot_slot)
         pins = db.exec(
             select(InspectionPin, Drawing)
             .join(Drawing, col(Drawing.id) == col(InspectionPin.drawing_id))
@@ -277,6 +285,7 @@ def load_itp_states(db: Session, itps: Iterable[ProjectItp]) -> list[ItpState]:
                     label=pin.label,
                     tag_number=pin.tag_number,
                     status=pin.status,
+                    drawing_revision=drawing.revision,
                 )
             )
 
@@ -379,7 +388,70 @@ def item_public(state: ItemState) -> ItpItemPublic:
         released=state.released,
         blocked_by_item_id=state.blocked_by.id if state.blocked_by else None,
         pins=state.pins,
+        result_recorded_by=item.result_recorded_by,
+        review_digest=line_digest(state),
     )
+
+
+def line_snapshot(state: ItemState) -> dict[str, Any]:
+    """Everything a signer reviews on one line (increment 24).
+
+    Criteria, result, value, conditions, notes, who recorded it, the roles,
+    the linked drawing revisions and the verified photos with their SHA-256.
+    Two snapshots are equal exactly when the line, as a signer sees it, is
+    the same.
+    """
+    item = state.item
+    return {
+        "itp_id": item.project_itp_id,
+        "item_id": item.id,
+        "section": item.section,
+        "requirement": item.requirement,
+        "classification": item.classification,
+        "acceptance_criteria": item.acceptance_criteria,
+        "reference_doc": item.reference_doc,
+        "status": item.status,
+        "result_label": result_label(item),
+        "measured_value": item.measured_value,
+        "value_unit": item.value_unit,
+        "value_min": item.value_min,
+        "value_max": item.value_max,
+        "conditions": item.conditions,
+        "notes": item.notes,
+        "recorded_by": item.result_recorded_by,
+        "roles": [
+            {
+                "id": r.id,
+                "role_name": r.role_name,
+                "party": r.party,
+                "signer_email": r.signer_email,
+            }
+            for r in state.roles
+        ],
+        "drawings": [
+            {
+                "drawing_id": p.drawing_id,
+                "title": p.drawing_title,
+                "revision": p.drawing_revision,
+                "page": p.page_number,
+            }
+            for p in sorted(state.pins, key=lambda p: p.id)
+        ],
+        "evidence": [
+            {"photo_id": p.id, "sha256": p.sha256, "shot_slot": p.shot_slot}
+            for p in state.evidence
+        ],
+    }
+
+
+def digest_of(content: Any) -> str:
+    """SHA-256 of canonical JSON (sorted keys, no spaces)."""
+    data = json.dumps(content, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def line_digest(state: ItemState) -> str:
+    return digest_of(line_snapshot(state))
 
 
 def signature_public(sig: ItpSignature) -> ItpSignaturePublic:

@@ -16,6 +16,7 @@ import type {
   SignLinkPublic,
   SignPackPublic,
 } from "@/client"
+import { demoDigest } from "./reviewDigest"
 
 type Body = Record<string, unknown>
 type Handler = (args: {
@@ -117,6 +118,18 @@ export function registerSignoffRoutes(ctx: SignoffContext) {
   const links: LinkRow[] = []
   const packs: PackRow[] = []
   const notices: { itemId: number; at: number }[] = []
+  const reviews: { id: string; token: string; digest: string }[] = []
+  const readyDigest = (ready: RoleLine[]) =>
+    demoDigest(
+      ready.map((l) => [
+        l.state.item.id,
+        l.state.item.status,
+        l.state.item.measured_value,
+        l.state.item.conditions,
+        l.state.item.notes,
+        l.state.photoCount,
+      ]),
+    )
 
   const statusOf = (link: LinkRow): string => {
     if (link.used_at) return "used"
@@ -499,6 +512,19 @@ export function registerSignoffRoutes(ctx: SignoffContext) {
       ctx.roles.find((r) => r.id === link.signoff_role_id) ??
       fail(404, "This signing link is not valid.")
     const lines = roleLines(scope, role.id)
+    const ready = lines.filter((l) => l.signState === "ready")
+    let review: { id: string; digest: string } | null = null
+    if (ready.length) {
+      const digest = readyDigest(ready)
+      let found = reviews.find(
+        (r) => r.token === link.token && r.digest === digest,
+      )
+      if (!found) {
+        found = { id: ctx.nextPublicId(), token: link.token, digest }
+        reviews.push(found)
+      }
+      review = found
+    }
     const byItem = new Map(lines.map((l) => [l.state.item.id, l]))
     const documents: SignDocument[] = scope.docs
       .filter((d) => d.status !== "voided")
@@ -544,10 +570,12 @@ export function registerSignoffRoutes(ctx: SignoffContext) {
       signer_email: link.signer_email,
       expires_at: link.expires_at,
       documents,
-      ready_count: lines.filter((l) => l.signState === "ready").length,
+      ready_count: ready.length,
       waiting_count: lines.filter((l) => l.signState === "waiting").length,
       signed_count: lines.filter((l) => l.signState === "signed").length,
       pack_url: ctx.packUrl,
+      review_id: review?.id ?? null,
+      review_digest: review?.digest ?? null,
     }
   })
 
@@ -564,10 +592,23 @@ export function registerSignoffRoutes(ctx: SignoffContext) {
     const role =
       ctx.roles.find((r) => r.id === link.signoff_role_id) ??
       fail(404, "This signing link is not valid.")
-    if (!roleLines(scope, role.id).some((l) => l.signState === "ready"))
+    // Increment 24: sign exactly what this page showed, or nothing.
+    if (!body.review_id || !body.review_digest)
+      fail(422, "Reload this page and review the lines before signing")
+    const review = reviews.find(
+      (r) => r.id === body.review_id && r.token === link.token,
+    )
+    const ready = roleLines(scope, role.id).filter(
+      (l) => l.signState === "ready",
+    )
+    if (
+      !review ||
+      review.digest !== body.review_digest ||
+      readyDigest(ready) !== review.digest
+    )
       fail(
         409,
-        "Nothing is ready for your signature yet. This link still works — come back when the project team tells you the work is ready.",
+        "Something changed after you opened this page, so nothing was signed. Review the lines again, then sign.",
       )
     const signedAt = stamp()
     const sign = (itpId: number, itemId: number | null) => {
@@ -588,29 +629,25 @@ export function registerSignoffRoutes(ctx: SignoffContext) {
         signature_url: png,
       })
     }
+    // Only the reviewed lines: what a signed hold point releases needs a new
+    // link (fresh consent).
     let signed = 0
     const touched = new Set<number>()
-    for (let guard = 0; guard < 500; guard++) {
-      const ready = roleLines(scope, role.id).filter(
-        (l) => l.signState === "ready",
-      )
-      if (!ready.length) break
-      for (const l of ready) {
-        sign(l.itp.id, l.state.item.id)
-        touched.add(l.itp.id)
-        signed++
-      }
+    for (const l of ready) {
+      sign(l.itp.id, l.state.item.id)
+      touched.add(l.itp.id)
+      signed++
     }
     for (const itpId of touched) sign(itpId, null)
     link.used_at = signedAt
+    const after = roleLines(scope, role.id)
     return {
       signed_lines: signed,
       documents: touched.size,
       signed_at: signedAt,
       weather: DEMO_WEATHER,
-      still_waiting: roleLines(scope, role.id).filter(
-        (l) => l.signState === "waiting",
-      ).length,
+      still_waiting: after.filter((l) => l.signState === "waiting").length,
+      now_ready: after.filter((l) => l.signState === "ready").length,
     }
   })
 

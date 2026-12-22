@@ -161,6 +161,10 @@ python -m app.verify_photos
 
 It prints how many photos were verified and lists the others with the reason. It can be run again at any time, and should be after the side-by-side run, because photos added with the old app arrive unchecked. The server's S3 permission must cover reading and writing under `photos/`; with `s3:ListBucket` as well, the log can tell "file missing" from "not allowed".
 
+### Owner action at RG-3: hold points need named signers
+
+Since increment 24 a hold point is released only by the signer named on its sign-off role, never by the person who recorded its result. Before the side-by-side run, open **Sign-off roles** on each project and give every role used on a hold point a signer email. Hold points whose result was recorded before increment 24 have no recorder on file; they wait until someone records the result again (tap the same result). No command is needed.
+
 Do not store deployment secrets in `.env`. Configure them as described in the [FastAPI Cloud deployment guide](./deployment.md) or the [Docker Compose deployment guide](./deployment-docker-compose.md).
 
 ## Offline sync (PowerSync, optional)

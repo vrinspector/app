@@ -841,6 +841,17 @@ class ItpItem(SQLModel, table=True):
     value_max: float | None = Field(default=None, sa_column=Column(Float))
     # What was entered on site, as typed (numbers normalised on save).
     measured_value: str | None = Field(default=None, sa_column=Column(Text))
+    # Increment 24 (decision A): who last recorded the result (status, value
+    # or conditions) and when. NULL on lines recorded before increment 24: a
+    # hold point with an unknown recorder is not released until the result is
+    # recorded again.
+    result_recorded_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    result_recorded_by_sub: str | None = Field(
+        default=None, sa_column=Column(String(255))
+    )
+    result_recorded_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
     updated_at: datetime | None = Field(default=None, sa_column=_updated_at_column())
 
@@ -975,6 +986,61 @@ class ExternalSignToken(SQLModel, table=True):
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
 
 
+class SignReview(SQLModel, table=True):
+    """What a signer was shown, held by the server (increment 24).
+
+    Opening a signing link writes one (or reuses the link's last one when
+    nothing changed): the exact ready lines with their criteria, values,
+    conditions, notes, roles, linked drawing revisions and evidence
+    checksums (``content``), and the SHA-256 of that content (``digest``).
+    Signing sends the review's ``public_id`` and digest back; the server
+    rebuilds the content inside the signing transaction and signs only if it
+    is identical. An in-app signature writes one for the line it signs. Each
+    signature keeps its review (``itp_signatures.review_id``).
+    """
+
+    __tablename__ = "sign_reviews"
+    __table_args__ = (
+        CheckConstraint("char_length(digest) = 64", name="ck_sign_reviews_digest"),
+    )
+
+    id: int | None = Field(default=None, sa_column=_pk_column())
+    public_id: uuid.UUID | None = Field(default=None, sa_column=_public_id_column())
+    project_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("projects.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    external_token_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer,
+            ForeignKey("external_sign_tokens.id", ondelete="SET NULL"),
+            index=True,
+        ),
+    )
+    signoff_role_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer, ForeignKey("signoff_roles.id", ondelete="SET NULL"), index=True
+        ),
+    )
+    role_name: str = Field(sa_column=Column(String(255), nullable=False))
+    # external_link | in_app
+    method: str = Field(sa_column=Column(String(20), nullable=False))
+    content: list[dict[str, Any]] = Field(sa_column=Column(JSONB, nullable=False))
+    digest: str = Field(sa_column=Column(String(64), nullable=False))
+    line_count: int = Field(
+        default=0, sa_column=Column(Integer, nullable=False, server_default=text("0"))
+    )
+    # The signer's email (link) or the signed-in account's email (in app).
+    reviewed_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
+
+
 class ItpSignPack(SQLModel, table=True):
     """One generated version of a sign-off pack PDF (increment 14).
 
@@ -1089,6 +1155,13 @@ class ItpSignature(SQLModel, table=True):
     weather: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB))
     # S3 object key of the drawn signature image; never file bytes.
     signature_s3_key: str | None = Field(default=None, sa_column=Column(String(512)))
+    # Increment 24: what the signer reviewed (NULL on older signatures).
+    review_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            Integer, ForeignKey("sign_reviews.id", ondelete="SET NULL"), index=True
+        ),
+    )
 
 
 # --- Increment 13.5: outbound email send log (Block 7.1 pulled forward) --------
@@ -1315,6 +1388,7 @@ DOMAIN_TABLES: tuple[str, ...] = (
     "signoff_roles",
     "itp_item_required_roles",
     "external_sign_tokens",
+    "sign_reviews",
     "itp_signatures",
     "email_send_log",
     "itp_sign_packs",
@@ -2158,6 +2232,9 @@ class ItpItemUpdate(SQLModel):
 class ItpSignatureCreate(SQLModel):
     signoff_role_id: int
     signer_name: str | None = Field(default=None, max_length=255)
+    # Increment 24: the line's ``review_digest`` as the signer saw it. The
+    # server signs only if the line is still exactly that (else 409).
+    review_digest: str | None = Field(default=None, max_length=64)
     gps_lat: float | None = Field(default=None, ge=-90, le=90)
     gps_lng: float | None = Field(default=None, ge=-180, le=180)
 
@@ -2196,6 +2273,8 @@ class ItpPinRef(SQLModel):
     label: str | None
     tag_number: str | None
     status: str
+    # Increment 24: the drawing's revision label ("A", "P1"), if it has one.
+    drawing_revision: str | None = None
 
 
 class ItpItemPublic(SQLModel):
@@ -2246,6 +2325,11 @@ class ItpItemPublic(SQLModel):
     # recorded, if any.
     blocked_by_item_id: int | None
     pins: list[ItpPinRef]
+    # Increment 24: who last recorded the result (email; null if not known),
+    # and the digest of everything a signer reviews on this line. Send it
+    # back when signing in the app; a changed line is refused.
+    result_recorded_by: str | None = None
+    review_digest: str | None = None
 
 
 class ProjectItpSummary(SQLModel):
@@ -2367,6 +2451,20 @@ class WitnessNoticeResult(SQLModel):
     skipped: list[str]
 
 
+class SignPhoto(SQLModel):
+    """A verified evidence photo, as the external signer sees it."""
+
+    id: int
+    shot_slot: str | None
+    sha256: str
+    captured_at: datetime | None
+    filename: str | None
+
+
+class SignPhotoUrl(SQLModel):
+    url: str
+
+
 class SignLine(SQLModel):
     """One line as the external signer sees it."""
 
@@ -2391,6 +2489,11 @@ class SignLine(SQLModel):
     # waiting: needs this role but not yet ready (``waiting_reason`` says why).
     sign_state: str | None
     waiting_reason: str | None
+    # Increment 24: the verified photos of a line that needs the link's role
+    # (open one with GET /sign/{token}/photos/{id}); empty otherwise.
+    photos: list[SignPhoto] = []
+    # The linked drawings, with their revision.
+    drawings: list[str] = []
 
 
 class SignDocument(SQLModel):
@@ -2419,6 +2522,10 @@ class SignSessionPublic(SQLModel):
     signed_count: int
     # The current pack PDF (rendered on demand), if it could be produced.
     pack_url: str | None = None
+    # Increment 24: the server-held record of the ready lines shown here.
+    # Send both back with the signature; null while nothing is ready.
+    review_id: uuid.UUID | None = None
+    review_digest: str | None = None
 
 
 class SignSubmit(SQLModel):
@@ -2429,6 +2536,9 @@ class SignSubmit(SQLModel):
     confirm: bool
     gps_lat: float | None = Field(default=None, ge=-90, le=90)
     gps_lng: float | None = Field(default=None, ge=-180, le=180)
+    # Increment 24: the review this page showed (``SignSessionPublic``).
+    review_id: uuid.UUID | None = None
+    review_digest: str | None = Field(default=None, max_length=64)
 
 
 class SignResult(SQLModel):
@@ -2439,3 +2549,7 @@ class SignResult(SQLModel):
     # Lines that still need this role but were not ready (a new link is sent
     # for them later).
     still_waiting: int
+    # Increment 24: lines that became ready because this signature released a
+    # hold point. They were not reviewed, so they are not signed: they need a
+    # new link.
+    now_ready: int = 0

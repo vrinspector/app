@@ -26,7 +26,9 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "d7f2b9c4e183"
+HEAD_REVISION = "f8c3a6d1b725"
+# The verified-photo revision (increment 23), just below head.
+PHOTO_REVISION = "d7f2b9c4e183"
 # The one-membership revision (increment 22), just below head.
 MEMBERSHIP_REVISION = "c3d8e5b1f472"
 # The PowerSync publication revision (increment 18), just below head.
@@ -1036,5 +1038,50 @@ def test_verified_photo_migration_is_additive_and_guarded(legacy_db: str) -> Non
     assert run_alembic(legacy_db, "downgrade", MEMBERSHIP_REVISION).returncode == 0
     assert "sha256" not in _columns(legacy_db, "photos")
     assert _scalar(legacy_db, "SELECT count(*) FROM photos") == 1
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+
+
+def test_signature_review_migration_is_additive_and_guarded(legacy_db: str) -> None:
+    """Increment 24: nothing on record changes; downgrade keeps reviews safe."""
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    columns = _columns(legacy_db, "itp_items")
+    for name in ("result_recorded_by", "result_recorded_by_sub", "result_recorded_at"):
+        assert columns[name]["nullable"] is True
+    assert _columns(legacy_db, "itp_signatures")["review_id"]["nullable"] is True
+    assert _scalar(legacy_db, "SELECT count(*) FROM sign_reviews") == 0
+    assert _material_diffs(legacy_db) == []
+
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            project = conn.exec_driver_sql("SELECT id FROM projects LIMIT 1").scalar()
+            with pytest.raises(IntegrityError, match="ck_sign_reviews_digest"):
+                conn.exec_driver_sql(
+                    "INSERT INTO sign_reviews (project_id, role_name, method, "
+                    f"content, digest) VALUES ({project}, 'R', 'in_app', '[]', 'x')"
+                )
+            conn.exec_driver_sql(
+                "INSERT INTO sign_reviews (project_id, role_name, method, content, "
+                f"digest) VALUES ({project}, 'R', 'in_app', '[]', repeat('a', 64))"
+            )
+            result = run_alembic(legacy_db, "downgrade", PHOTO_REVISION)
+            assert result.returncode != 0
+            assert "Refusing to downgrade f8c3a6d1b725" in (
+                result.stderr + result.stdout
+            )
+            conn.exec_driver_sql("DELETE FROM sign_reviews")
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", PHOTO_REVISION).returncode == 0
+    assert (
+        _scalar(
+            legacy_db,
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'sign_reviews'",
+        )
+        == 0
+    )
+    assert "result_recorded_by" not in _columns(legacy_db, "itp_items")
     assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
     assert _material_diffs(legacy_db) == []

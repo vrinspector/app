@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   FileDown,
+  ImageIcon,
   LinkIcon,
   Lock,
   MapPin,
@@ -17,6 +18,7 @@ import {
   type SignDocument,
   type SignLine,
   SignoffService,
+  type SignPhoto,
   type SignResult,
   type SignSessionPublic,
 } from "@/client"
@@ -32,7 +34,7 @@ import { formatDate, formatDateTime } from "@/lib/format"
 import { signSessionQuery } from "@/lib/queries"
 import { goneTitle, weatherText } from "@/lib/signoff"
 import { cn } from "@/lib/utils"
-import { extractErrorMessage } from "@/utils"
+import { errorChanges, errorStatus, extractErrorMessage } from "@/utils"
 
 /*
  * Increment 14 — the no-account signing page (PRD v2.63 §5). Reached from
@@ -93,7 +95,12 @@ function SignPage() {
         ) : session.isError ? (
           <Gone error={session.error} />
         ) : (
-          <SignBody token={token} session={session.data} onSigned={setDone} />
+          <SignBody
+            token={token}
+            session={session.data}
+            onSigned={setDone}
+            onReload={() => session.refetch()}
+          />
         )}
       </main>
     </div>
@@ -135,6 +142,18 @@ function Signed({ result }: { result: SignResult }) {
         {formatDateTime(result.signed_at)}
         {weather ? ` (${weather})` : ""}.
       </p>
+      {result.now_ready ? (
+        <p
+          className="text-sm text-muted-foreground"
+          data-testid="sign-now-ready"
+        >
+          Your signature released a hold point, so {result.now_ready} more line
+          {result.now_ready === 1 ? " is" : "s are"} now ready. You have not
+          reviewed {result.now_ready === 1 ? "it" : "them"} yet, so{" "}
+          {result.now_ready === 1 ? "it was" : "they were"} not signed: the
+          project team will send you a new link.
+        </p>
+      ) : null}
       {result.still_waiting ? (
         <p className="text-sm text-muted-foreground">
           {result.still_waiting} more line
@@ -154,16 +173,20 @@ function SignBody({
   token,
   session,
   onSigned,
+  onReload,
 }: {
   token: string
   session: SignSessionPublic
   onSigned: (result: SignResult) => void
+  onReload: () => void
 }) {
   const [name, setName] = useState("")
   const [signature, setSignature] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [shareLocation, setShareLocation] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Increment 24: what changed since the page was opened (nothing signed).
+  const [changed, setChanged] = useState<string[] | null>(null)
 
   const sign = useMutation({
     mutationFn: async () => {
@@ -177,12 +200,26 @@ function SignBody({
             confirm: confirmed,
             gps_lat: position?.lat ?? null,
             gps_lng: position?.lng ?? null,
+            // The server signs only if the lines are still exactly these.
+            review_id: session.review_id ?? null,
+            review_digest: session.review_digest ?? null,
           },
         })
       ).data as SignResult
     },
     onSuccess: onSigned,
-    onError: (e: Error) => setError(extractErrorMessage(e)),
+    onError: (e: Error) => {
+      if (errorStatus(e) === 409) {
+        // Something changed: show what, load the lines as they are now and
+        // ask for a fresh review before signing.
+        setError(null)
+        setChanged(errorChanges(e))
+        setConfirmed(false)
+        onReload()
+        return
+      }
+      setError(extractErrorMessage(e))
+    },
   })
 
   const ready = session.ready_count
@@ -231,8 +268,31 @@ function SignBody({
         ) : null}
       </section>
 
+      {changed ? (
+        <section
+          className="flex flex-col gap-2 rounded-lg border-2 border-vri-copper bg-status-attention-bg p-4 text-sm text-status-attention-fg"
+          role="alert"
+          data-testid="sign-changed"
+        >
+          <p className="font-semibold">
+            Something changed after you opened this page, so nothing was signed.
+          </p>
+          {changed.length ? (
+            <ul className="list-disc pl-5">
+              {changed.map((change) => (
+                <li key={change}>{change}</li>
+              ))}
+            </ul>
+          ) : null}
+          <p>
+            The lines below are now up to date. Review them again, tick the box
+            and sign.
+          </p>
+        </section>
+      ) : null}
+
       {session.documents.map((doc) => (
-        <DocumentCard key={doc.itp_id} doc={doc} />
+        <DocumentCard key={doc.itp_id} doc={doc} token={token} />
       ))}
 
       {ready > 0 ? (
@@ -322,7 +382,7 @@ function SignBody({
   )
 }
 
-function DocumentCard({ doc }: { doc: SignDocument }) {
+function DocumentCard({ doc, token }: { doc: SignDocument; token: string }) {
   const [showAll, setShowAll] = useState(false)
   const mine = doc.lines.filter((l) => l.needs_you)
   const shown = showAll ? doc.lines : mine
@@ -339,7 +399,7 @@ function DocumentCard({ doc }: { doc: SignDocument }) {
       </div>
       <ul className="divide-y">
         {shown.map((line) => (
-          <LineRow key={line.id} line={line} />
+          <LineRow key={line.id} line={line} token={token} />
         ))}
         {shown.length === 0 ? (
           <li className="px-4 py-3 text-sm text-muted-foreground">
@@ -362,7 +422,7 @@ function DocumentCard({ doc }: { doc: SignDocument }) {
   )
 }
 
-function LineRow({ line }: { line: SignLine }) {
+function LineRow({ line, token }: { line: SignLine; token: string }) {
   const result = line.result_label ?? RESULT_TEXT[line.status] ?? line.status
   return (
     <li
@@ -420,8 +480,93 @@ function LineRow({ line }: { line: SignLine }) {
             {line.notes}
           </p>
         ) : null}
+        {line.drawings?.length ? (
+          <p className="text-sm text-muted-foreground">
+            <span className="font-medium text-vri-green">Drawing:</span>{" "}
+            {line.drawings.join("; ")}
+          </p>
+        ) : null}
+        {line.photos?.length ? (
+          <LinePhotos token={token} photos={line.photos} />
+        ) : null}
         {line.needs_you ? <SignState line={line} /> : null}
       </div>
+    </li>
+  )
+}
+
+const SLOT_TEXT: Record<string, string> = {
+  context: "Context",
+  intermediate: "Intermediate",
+  closeup: "Close-up with scale",
+}
+
+/**
+ * Increment 24: the verified photos of a line the signer is asked to sign.
+ * Each opens through this link only (a short-lived address per photo).
+ */
+function LinePhotos({ token, photos }: { token: string; photos: SignPhoto[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="flex flex-col gap-2" data-testid="sign-line-photos">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 self-start text-sm text-vri-copper hover:underline"
+        onClick={() => setOpen((v) => !v)}
+        data-testid="sign-photos-toggle"
+      >
+        <ImageIcon className="size-4" aria-hidden />
+        {open
+          ? "Hide the photos"
+          : `See the ${photos.length} photo${photos.length === 1 ? "" : "s"}`}
+      </button>
+      {open ? (
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {photos.map((photo) => (
+            <LinePhoto key={photo.id} token={token} photo={photo} />
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
+function LinePhoto({ token, photo }: { token: string; photo: SignPhoto }) {
+  const url = useQuery({
+    queryKey: ["sign", token, "photo", photo.id],
+    queryFn: async () =>
+      (
+        await SignoffService.openSigningPhoto({
+          path: { token, photo_id: photo.id },
+        })
+      ).data.url,
+    staleTime: 4 * 60_000,
+  })
+  const caption = [
+    photo.shot_slot ? SLOT_TEXT[photo.shot_slot] : null,
+    photo.captured_at ? formatDateTime(photo.captured_at) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  return (
+    <li className="flex flex-col gap-1">
+      {url.data ? (
+        <a href={url.data} target="_blank" rel="noreferrer">
+          <img
+            src={url.data}
+            alt={photo.filename ?? "Evidence photo"}
+            className="aspect-[4/3] w-full rounded border object-cover"
+            loading="lazy"
+          />
+        </a>
+      ) : (
+        <div className="flex aspect-[4/3] w-full items-center justify-center rounded border bg-muted text-xs text-muted-foreground">
+          {url.isError ? "Photo unavailable" : "Loading…"}
+        </div>
+      )}
+      {caption ? (
+        <span className="text-xs text-muted-foreground">{caption}</span>
+      ) : null}
     </li>
   )
 }

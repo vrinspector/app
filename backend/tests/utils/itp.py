@@ -115,3 +115,48 @@ def create_area(
     assert r.status_code == 201, r.text
     data: dict[str, Any] = r.json()
     return data
+
+
+def review_digest(client: TestClient, h: dict[str, str], item_id: int) -> str:
+    """The line's ``review_digest`` as ``h`` sees it now (increment 24)."""
+    from sqlmodel import Session
+
+    from app.core.db import engine
+    from app.models import ItpItem
+
+    with Session(engine) as db:
+        item = db.get(ItpItem, item_id)
+        assert item is not None
+        itp_id = item.project_itp_id
+    itp = client.get(f"{V1}/itps/{itp_id}", headers=h).json()
+    line = next(i for i in itp["items"] if i["id"] == item_id)
+    return str(line["review_digest"])
+
+
+def sign_line(
+    client: TestClient,
+    h: dict[str, str],
+    item_id: int,
+    role_id: int,
+    **extra: Any,
+) -> Any:
+    """Sign a line in the app, after reviewing it as it is now."""
+    return client.post(
+        f"{V1}/itp-items/{item_id}/signatures",
+        json={
+            "signoff_role_id": role_id,
+            "review_digest": review_digest(client, h, item_id),
+            **extra,
+        },
+        headers=h,
+    )
+
+
+def name_signer(
+    client: TestClient, oh: dict[str, str], role_id: int, email: str
+) -> None:
+    """Put a signer's email on a role (a hold point needs one, decision A)."""
+    r = client.put(
+        f"{V1}/signoff-roles/{role_id}", json={"signer_email": email}, headers=oh
+    )
+    assert r.status_code == 200, r.text
