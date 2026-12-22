@@ -60,6 +60,9 @@ test("areas: add a series, then bulk-apply a template to them", async ({
   ).toBeVisible()
 })
 
+/** A different picture each time: one file cannot fill two slots. */
+const picture = (name: string) => Buffer.concat([PNG_1x1, Buffer.from(name)])
+
 /** Pass one line: a photo when it needs one, then Pass, then any signatures. */
 async function passLine(page: Page, line: ReturnType<Page["getByTestId"]>) {
   const slots = line.getByTestId("itp-shot-slot")
@@ -71,7 +74,7 @@ async function passLine(page: Page, line: ReturnType<Page["getByTestId"]>) {
         .setInputFiles({
           name: `shot-${n}.png`,
           mimeType: "image/png",
-          buffer: PNG_1x1,
+          buffer: picture(`shot-${n}`),
         })
       await expect(slots.nth(n)).toHaveAttribute("data-filled", "true")
     }
@@ -277,7 +280,7 @@ test("line evidence: criteria, required photo, measured value with tolerance", a
   const photo = (name: string) => ({
     name,
     mimeType: "image/png",
-    buffer: PNG_1x1,
+    buffer: picture(name),
   })
   // Before work and Checklist A-1 formwork and shoring: some lines need a
   // photo before they can pass.
@@ -311,6 +314,14 @@ test("line evidence: criteria, required photo, measured value with tolerance", a
     "0 of 3",
   )
   await expect(spacing.getByTestId("itp-result-pass")).toBeDisabled()
+  // Increment 23: the same picture in a second slot is refused, with the reason.
+  await slots.nth(0).getByTestId("library-input").setInputFiles(photo("a.png"))
+  await expect(slots.nth(0)).toHaveAttribute("data-filled", "true")
+  await slots.nth(1).getByTestId("library-input").setInputFiles(photo("a.png"))
+  await expect(
+    slots.nth(1).getByRole("button", { name: /same picture is already/ }),
+  ).toBeVisible()
+  await expect(slots.nth(1)).toHaveAttribute("data-filled", "false")
   for (const [n, slot] of ["context", "intermediate", "closeup"].entries()) {
     await slots
       .nth(n)

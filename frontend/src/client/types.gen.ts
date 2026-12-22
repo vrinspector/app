@@ -1317,6 +1317,10 @@ export type ItpItemPublic = {
      */
     photo_count?: number;
     /**
+     * Unverified Photo Count
+     */
+    unverified_photo_count?: number;
+    /**
      * Photo Set
      */
     photo_set?: string | null;
@@ -2026,6 +2030,22 @@ export type PhotoPublic = {
      * Ai Suggestion Id
      */
     ai_suggestion_id?: number | null;
+    /**
+     * Verified At
+     */
+    verified_at?: string | null;
+    /**
+     * Verification Error
+     */
+    verification_error?: string | null;
+    /**
+     * Sha256
+     */
+    sha256?: string | null;
+    /**
+     * File Size
+     */
+    file_size?: number | null;
     /**
      * View Url
      */
@@ -4339,6 +4359,36 @@ export type photosReadPhotoResponses = {
 };
 
 export type photosReadPhotoResponse = photosReadPhotoResponses[keyof photosReadPhotoResponses];
+
+export type photosVerifyPhotoData = {
+    body?: never;
+    path: {
+        /**
+         * Photo Id
+         */
+        photo_id: number;
+    };
+    query?: never;
+    url: '/api/v1/photos/{photo_id}/verify';
+};
+
+export type photosVerifyPhotoErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type photosVerifyPhotoError = photosVerifyPhotoErrors[keyof photosVerifyPhotoErrors];
+
+export type photosVerifyPhotoResponses = {
+    /**
+     * Successful Response
+     */
+    200: PhotoPublic;
+};
+
+export type photosVerifyPhotoResponse = photosVerifyPhotoResponses[keyof photosVerifyPhotoResponses];
 
 export type photosFilePhotoData = {
     body: PhotoTagsUpdate;

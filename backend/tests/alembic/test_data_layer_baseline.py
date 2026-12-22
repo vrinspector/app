@@ -26,7 +26,9 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "c3d8e5b1f472"
+HEAD_REVISION = "d7f2b9c4e183"
+# The one-membership revision (increment 22), just below head.
+MEMBERSHIP_REVISION = "c3d8e5b1f472"
 # The PowerSync publication revision (increment 18), just below head.
 PUBLICATION_REVISION = "a1f6c3d9e715"
 # The public ITP generator revision (increment 17), just below head.
@@ -999,3 +1001,40 @@ def test_one_membership_per_account_migration(legacy_db: str) -> None:
         engine.dispose()
     assert run_alembic(legacy_db, "downgrade", PUBLICATION_REVISION).returncode == 0
     assert _scalar(legacy_db, "SELECT count(*) FROM project_members") == 2
+
+
+def test_verified_photo_migration_is_additive_and_guarded(legacy_db: str) -> None:
+    """Increment 23: photos on record stay, marked not verified."""
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    columns = _columns(legacy_db, "photos")
+    for name in ("upload_key", "sha256", "file_size", "verified_at"):
+        assert columns[name]["nullable"] is True
+    assert _scalar(legacy_db, "SELECT s3_key FROM photos") == "photos/1/abc.jpg"
+    assert _scalar(legacy_db, "SELECT count(verified_at) FROM photos") == 0
+
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            # "Verified" without a checksum, or of an empty file, is impossible.
+            for extra in ("", ", sha256 = repeat('a', 64), file_size = 0"):
+                with pytest.raises(IntegrityError, match="ck_photos_verified"):
+                    conn.exec_driver_sql(
+                        f"UPDATE photos SET verified_at = now(){extra}"
+                    )
+            conn.exec_driver_sql(
+                "UPDATE photos SET verified_at = now(), "
+                "sha256 = repeat('a', 64), file_size = 10"
+            )
+            result = run_alembic(legacy_db, "downgrade", MEMBERSHIP_REVISION)
+            assert result.returncode != 0
+            assert "Refusing to downgrade d7f2b9c4e183" in (
+                result.stderr + result.stdout
+            )
+            conn.exec_driver_sql("UPDATE photos SET verified_at = NULL")
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", MEMBERSHIP_REVISION).returncode == 0
+    assert "sha256" not in _columns(legacy_db, "photos")
+    assert _scalar(legacy_db, "SELECT count(*) FROM photos") == 1
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []

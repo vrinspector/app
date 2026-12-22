@@ -40,7 +40,8 @@ project-bound S3 keys). Where behaviour had to be inferred it is marked
 | `POST /api/photos/presign` | same under `/api/v1` | `{upload_url, s3_key}`; key bound to the inspection |
 | `POST /api/photos` | same → 201 | key must be under the inspection's prefix (else 404); optional `finding_id` (increment 11a) must name a finding of the same inspection, else 404 `Finding not found` |
 | `GET /api/photos?inspection_id=N` | same, plus optional `&finding_id=M` | each row carries a presigned `view_url` and `finding_id` (null for site photos) |
-| — | `GET/DELETE /api/v1/photos/{id}` | DELETE removes the S3 object best-effort |
+| — | `GET/DELETE /api/v1/photos/{id}` | DELETE removes the S3 object best-effort, after the database commit (increment 23) |
+| — | `POST /api/v1/photos/{id}/verify` | increment 23, below |
 
 `GET /api/weather` is ported in increment 10.5 and `POST /api/reports/generate`
 in increment 10 (both below).
@@ -119,8 +120,8 @@ to 1000 px JPEG with Pillow; an unreadable object renders "Photo
 unavailable" rather than failing the report).
 
 **Storage.** `reports/inspections/{inspection_id}/v{n}-{uuid}.pdf`, written
-by the API with `put_object` — the one place the server writes an object
-(uploads still go browser → S3 by presigned PUT). Nothing is overwritten;
+by the API with `put_object` (uploads still go browser → S3 by presigned
+PUT). Nothing is overwritten;
 the `inspection_reports` table (`docs/DATA_MODEL.md`) records each version.
 Deleting the inspection cascades the rows; the objects are left to the
 bucket lifecycle policy, like decision 5.
@@ -424,6 +425,36 @@ The PDF is rendered once (WeasyPrint) and stored at
 rendering fails the draft is still returned (`pdf_url: null`) and the next
 read tries again. Responses are `Cache-Control: no-store`. The email is never
 returned.
+
+## Verified photo evidence (increment 23)
+
+The browser still sends the file straight to S3. What changed is what
+`POST /photos` does next (`app/core/evidence.py`): it reads the uploaded
+object, checks it, and writes those exact bytes to a final key under
+`photos/verified/…`. Upload links are never issued there, so using a link
+again cannot change a registered photo.
+
+| Case | Answer |
+|---|---|
+| Whole JPEG, PNG, HEIC, WebP or GIF, up to `PHOTO_MAX_BYTES` (30 MB) | 201; `s3_key` is the final key; `content_type` is what the bytes are, not what the browser said |
+| Nothing at that key | 409 "The photo file is not in storage…" |
+| Empty, too large, cut off, or not a photo | 422 with the reason |
+| S3 cannot be reached | 503; the same request can be repeated |
+| The same request again (lost reply) | the same photo |
+| The same upload for anything else, or the same picture again on one ITP line (another slot or person) | 409 |
+
+- `POST /photos/{id}/verify` (owner, inspector) runs the same check on a photo
+  registered before this rule. 200 with the photo either way; if it is still
+  not verified, `verification_error` says why.
+- `PhotoPublic` gains `verified_at` (null = not verified),
+  `verification_error`, `sha256`, `file_size`. ITP lines gain
+  `unverified_photo_count`; `shot_slots` and `evidenced` count verified photos
+  only, so Pass, in-app signing and signing links all follow.
+- Reports, packs and AI analysis read the final copy and compare its checksum;
+  bytes that no longer match are not shown.
+- Packs end with an evidence index of every original: line, name, taken /
+  uploaded, SHA-256, and whether another line uses the same file.
+- Photo and drawing files are deleted only after the database commit.
 
 ## Authorization (carried over from the July 2026 hardening)
 

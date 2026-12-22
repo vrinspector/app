@@ -73,6 +73,11 @@
   .packsigs h3 { font-size: 10.5pt; margin: 14px 0 4px; border-bottom: 2px solid #B8960C; padding-bottom: 2px; }
   .empty { color: #6c6258; font-style: italic; }
   .foot { margin-top: 16px; font-size: 7.5pt; color: #6c6258; border-top: 1px solid #e4dccf; padding-top: 5px; }
+  table.index { width: 100%; border-collapse: collapse; font-size: 7.5pt; }
+  table.index th { text-align: left; padding: 3px 5px; font-size: 7pt; text-transform: uppercase; color: #6c6258; border-bottom: 1px solid #e4dccf; }
+  table.index td { padding: 3px 5px; border-bottom: 1px solid #e4dccf; vertical-align: top; }
+  table.index tr { page-break-inside: avoid; }
+  .sha { font-family: "DejaVu Sans Mono", monospace; font-size: 6.5pt; overflow-wrap: anywhere; }
   table.toc { width: 100%; border-collapse: collapse; font-size: 8.5pt; margin-top: 6px; }
   table.toc td, table.toc th { padding: 4px 6px; border-bottom: 1px solid #e4dccf; text-align: left; }
   table.toc th { font-size: 7.5pt; text-transform: uppercase; color: #6c6258; }
@@ -149,7 +154,7 @@
             {% for photo in line.photos %}
             <div class="photo">
               {% if photo.src %}<img src="{{ photo.src }}" alt="">{% else %}<div class="missing">Photo unavailable</div>{% endif %}
-              <div class="cap">{{ photo.label or photo.filename or "Photo" }}</div>
+              <div class="cap">{{ photo.label or photo.filename or "Photo" }}{% if not photo.verified %} — <b class="oot">not verified</b>{% endif %}</div>
             </div>
             {% endfor %}
             {% if line.more_photos %}<div class="crit">+ {{ line.more_photos }} more photo{{ "" if line.more_photos == 1 else "s" }} in the app</div>{% endif %}
@@ -183,6 +188,26 @@
     <div class="empty">Nothing on this ITP has been signed yet.</div>
     {% endif %}
   </div>
+
+  {% if doc.evidence %}
+  <div class="packsigs">
+    <h3>Evidence index</h3>
+    <div class="crit" style="margin-bottom:4px">Every original photo of this document. The SHA-256 checksum identifies the exact file: the same file always gives the same value, and any change to it gives another.</div>
+    <table class="index">
+      <thead><tr><th style="width:6%">Line</th><th style="width:30%">Photo</th><th style="width:26%">Taken / uploaded</th><th style="width:38%">SHA-256 of the original</th></tr></thead>
+      <tbody>
+      {% for e in doc.evidence %}
+        <tr>
+          <td class="no">{{ e.line }}</td>
+          <td>{{ e.filename or "Photo" }}{% if e.label %}<br>{{ e.label }}{% endif %}<br>#{{ e.photo_id }}{% if e.size %} · {{ e.size }}{% endif %}{% if e.same_as_line %}<br>Same file as on line {{ e.same_as_line }}{% endif %}</td>
+          <td>{% if e.captured_at %}Taken {{ e.captured_at|dt }}<br>{% endif %}Uploaded {{ e.uploaded_at|dt }}{% if e.uploaded_by %}<br>{{ e.uploaded_by }}{% endif %}</td>
+          <td>{% if e.verified_at %}<div class="sha">{{ e.sha256 }}</div>Verified {{ e.verified_at|dt }}{% else %}<b class="oot">Not verified</b>{% if e.problem %} — {{ e.problem }}{% endif %}{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
 </section>
 {% endfor %}
 

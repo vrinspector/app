@@ -248,5 +248,13 @@ describe("increment 13.8: document numbers and the three-shot set", () => {
       "Photo required",
     )
     expect(evidenceGap({ photo_required: true, photo_count: 1 })).toBeNull()
+    // Increment 23: a photo that is not verified does not count.
+    expect(
+      evidenceGap({
+        photo_required: true,
+        photo_count: 1,
+        unverified_photo_count: 1,
+      }),
+    ).toBe("Photo required")
   })
 })

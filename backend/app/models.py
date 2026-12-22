@@ -346,6 +346,20 @@ class Photo(SQLModel, table=True):
             "('context', 'intermediate', 'closeup'))",
             name="ck_photos_shot_slot",
         ),
+        # Increment 23: "verified" always comes with a checksum and a size; one
+        # upload is registered once; one file is used once per ITP line.
+        CheckConstraint(
+            "verified_at IS NULL OR (sha256 IS NOT NULL AND file_size > 0)",
+            name="ck_photos_verified",
+        ),
+        Index("uq_photos_upload_key", "upload_key", unique=True),
+        Index(
+            "uq_photos_line_sha256",
+            "itp_item_id",
+            "sha256",
+            unique=True,
+            postgresql_where=text("itp_item_id IS NOT NULL AND sha256 IS NOT NULL"),
+        ),
     )
 
     id: int | None = Field(default=None, sa_column=_pk_column())
@@ -381,6 +395,16 @@ class Photo(SQLModel, table=True):
     filename: str | None = Field(default=None, sa_column=Column(String(255)))
     content_type: str | None = Field(default=None, sa_column=Column(String(100)))
     uploaded_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    # Increment 23 (app/core/evidence.py): the server has read the uploaded
+    # file, found a whole image and copied those exact bytes to ``s3_key``.
+    # ``verified_at`` NULL means not verified: it does not count as evidence.
+    upload_key: str | None = Field(default=None, sa_column=Column(String(512)))
+    sha256: str | None = Field(default=None, sa_column=Column(String(64)))
+    file_size: int | None = Field(default=None, sa_column=Column(Integer))
+    verified_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    verification_error: str | None = Field(default=None, sa_column=Column(String(255)))
     # Increment 13.8 — three-shot set slot (context / intermediate / closeup)
     # for ITP line evidence; NULL for an ordinary photo.
     shot_slot: str | None = Field(default=None, sa_column=Column(String(20)))
@@ -1585,6 +1609,12 @@ class PhotoPublic(SQLModel):
     tags_confirmed_by: str | None = None
     tags_confirmed_at: datetime | None = None
     ai_suggestion_id: int | None = None
+    # Increment 23: when the server checked the file (null = not verified, with
+    # the reason if a check failed), its SHA-256 and its size in bytes.
+    verified_at: datetime | None = None
+    verification_error: str | None = None
+    sha256: str | None = None
+    file_size: int | None = None
     # Presigned S3 GET URL, generated per response (never stored).
     view_url: str | None = None
 
@@ -2186,6 +2216,8 @@ class ItpItemPublic(SQLModel):
     record_required: str | None = None
     photo_required: bool = False
     photo_count: int = 0
+    # Increment 23: how many of them are not verified and so do not count.
+    unverified_photo_count: int = 0
     # Increment 13.8: "three_shot" or null; the slots that have a photo; and
     # whether the line's photo rule (single or set) is met.
     photo_set: str | None = None

@@ -34,7 +34,7 @@ from tests.utils.domain import (
     upload_photo,
 )
 from tests.utils.itp import apply_template, create_template
-from tests.utils.s3 import FakeS3
+from tests.utils.s3 import FakeS3, browser_put, heic
 
 
 @pytest.fixture
@@ -58,8 +58,8 @@ def _setup(
     h = headers(tenant)
     p = create_project(client, h)
     i = create_inspection(client, h, p["id"])
-    photo = upload_photo(client, h, i["id"])
-    fake_s3.objects[photo["s3_key"]] = (_jpeg(), "image/jpeg")
+    photo = upload_photo(client, h, i["id"], data=_jpeg())
+    assert photo["s3_key"] in fake_s3.objects
     return h, p, i, photo
 
 
@@ -272,6 +272,7 @@ def test_photo_analysis_refusals(
     h, _, i, photo = _setup(client, tenant, fake_s3)
     # Missing photo file in S3.
     other = upload_photo(client, h, i["id"], filename="gone.jpg")
+    kept = fake_s3.objects.pop(other["s3_key"])
     r = client.post(
         f"{V1}/ai/photo-analysis", json={"photo_id": other["id"]}, headers=h
     )
@@ -279,10 +280,17 @@ def test_photo_analysis_refusals(
     # Unknown photo id.
     r = client.post(f"{V1}/ai/photo-analysis", json={"photo_id": 999999}, headers=h)
     assert r.status_code == 404
-    # Unreadable bytes with a type the model would not take.
-    fake_s3.objects[other["s3_key"]] = (b"not an image", "image/heic")
+    # Bytes that are not the ones verified (increment 23) are never sent.
+    fake_s3.objects[other["s3_key"]] = (kept[0] + b"x", "image/jpeg")
     r = client.post(
         f"{V1}/ai/photo-analysis", json={"photo_id": other["id"]}, headers=h
+    )
+    assert r.status_code == 404
+    # A real photo of a type neither Pillow nor the model reads.
+    iphone = upload_photo(client, h, i["id"], filename="a.heic", data=heic())
+    assert iphone["content_type"] == "image/heic"
+    r = client.post(
+        f"{V1}/ai/photo-analysis", json={"photo_id": iphone["id"]}, headers=h
     )
     assert r.status_code == 422
     assert "format" in r.json()["detail"]
@@ -541,8 +549,8 @@ def test_authorization_hides_and_restricts(
     owner_h = headers(tenant, OWNER)
     p = create_project(client, owner_h)
     i = create_inspection(client, owner_h, p["id"])
-    photo = upload_photo(client, owner_h, i["id"])
-    fake_s3.objects[photo["s3_key"]] = (_jpeg(400, 300), "image/jpeg")
+    photo = upload_photo(client, owner_h, i["id"], data=_jpeg(400, 300))
+    assert photo["s3_key"] in fake_s3.objects
     s = client.post(
         f"{V1}/ai/photo-analysis", json={"photo_id": photo["id"]}, headers=owner_h
     ).json()
@@ -628,6 +636,7 @@ def test_itp_line_photos_are_not_analysed(
         headers=h,
     )
     key = r.json()["s3_key"]
+    browser_put(key)
     r = client.post(
         f"{V1}/photos", json={"itp_item_id": item_id, "s3_key": key}, headers=h
     )

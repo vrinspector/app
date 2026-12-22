@@ -84,7 +84,6 @@ from app.api.authz import (
 )
 from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import (
-    evidence_gap,
     item_public,
     itp_public,
     itp_summary,
@@ -812,7 +811,7 @@ def update_itp_item(
     if new_status is not None and new_status != item.status:
         _ensure_recordable(state)
         if new_status == "pass" and not state.evidenced:
-            gap = evidence_gap(item, state.shot_slots)
+            gap = state.evidence_gap
             raise conflict(
                 f"This line needs {gap} before it can pass — take or upload "
                 "the photo first"
@@ -869,7 +868,7 @@ def sign_itp_item(
     if item.status not in ("pass", "na"):
         raise conflict("Record this line as Pass or N/A before it is signed")
     if item.status == "pass" and not state.evidenced:
-        gap = evidence_gap(item, state.shot_slots)
+        gap = state.evidence_gap
         raise conflict(f"This line needs {gap} before it can be signed")
     if role.signer_email:
         if not is_named_signer(

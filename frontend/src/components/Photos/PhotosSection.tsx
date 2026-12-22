@@ -10,6 +10,7 @@ import { formatDate } from "@/lib/format"
 import { isInspectionPhoto, useQueuedPhotos } from "@/lib/photoQueue"
 import { photosQuery } from "@/lib/queries"
 import { cn } from "@/lib/utils"
+import { UnverifiedMark } from "./PhotoVerification"
 import { PhotoViewerDialog } from "./PhotoViewerDialog"
 import { QueuedPhotoTile } from "./QueuedPhotoTile"
 
@@ -187,6 +188,7 @@ function PhotoTile({
               aria-hidden="true"
             />
           )}
+          <UnverifiedMark photo={photo} />
         </span>
         <span className="truncate px-2 py-1 text-xs text-muted-foreground">
           {formatDate(photo.created_at) || label}

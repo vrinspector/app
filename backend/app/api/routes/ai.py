@@ -63,6 +63,7 @@ from app.core import ai as ai_core
 from app.core.ai import AiError, AiResult, ai, prepare_image
 from app.core.auth import AuthUser
 from app.core.config import settings
+from app.core.evidence import read_photo
 from app.core.itp import TemplateError, parse_template_body
 from app.core.itp_import import (
     ImportFileError,
@@ -205,7 +206,7 @@ def analyze_photo(
     ensure_inspection_open(inspection)
     _ensure_available(session, current_user)
 
-    data = storage.get_object(photo.s3_key)
+    data = read_photo(photo)
     if data is None:
         raise not_found("The photo file could not be read")
     context = _context(inspection, None)

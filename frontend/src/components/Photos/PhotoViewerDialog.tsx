@@ -16,6 +16,7 @@ import { formatDateTime } from "@/lib/format"
 import { inspectionKeys, itpKeys } from "@/lib/queries"
 import { extractErrorMessage } from "@/utils"
 import { PhotoFilingPanel } from "./PhotoFilingPanel"
+import { PhotoVerification } from "./PhotoVerification"
 
 /*
  * Full-size view of one site photo with its filename, who took it and
@@ -34,6 +35,8 @@ interface PhotoViewerDialogProps {
   canWrite: boolean
   /** Called after a delete (the ITP screen refreshes its photo counts). */
   onDeleted?: (photo: PhotoPublic) => void
+  /** Called after Check photo verified one (increment 23). */
+  onVerified?: (photo: PhotoPublic) => void
 }
 
 export function PhotoViewerDialog({
@@ -42,6 +45,7 @@ export function PhotoViewerDialog({
   onIndexChange,
   canWrite,
   onDeleted,
+  onVerified,
 }: PhotoViewerDialogProps) {
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
@@ -155,6 +159,12 @@ export function PhotoViewerDialog({
                   </>
                 ) : null}
               </div>
+              <PhotoVerification
+                key={photo.id}
+                photo={photo}
+                canWrite={canWrite}
+                onVerified={onVerified}
+              />
               {photo.inspection_id !== null ? (
                 <PhotoFilingPanel photo={photo} canWrite={canWrite} />
               ) : null}
