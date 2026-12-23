@@ -323,7 +323,7 @@ def drawing_records(db: Session, drawing_ids: list[int]) -> SignedRecords:
     # A signature's review names the drawing revisions the signer was shown
     # (increment 24); that revision is part of the signed record.
     reviewed = int(
-        db.execute(
+        db.scalar(
             text(
                 "SELECT count(*) FROM sign_reviews r "
                 "WHERE EXISTS (SELECT 1 FROM itp_signatures s WHERE s.review_id = r.id) "
@@ -331,7 +331,7 @@ def drawing_records(db: Session, drawing_ids: list[int]) -> SignedRecords:
                 "  SELECT 1 FROM jsonb_path_query(r.content, '$.**.drawing_id') d"
                 "  WHERE d::text = ANY(:ids))"
             ).bindparams(ids=[str(i) for i in drawing_ids])
-        ).scalar()
+        )
         or 0
     )
     return SignedRecords(pins=pins, signatures=reviewed)
