@@ -421,3 +421,21 @@ while any photo is verified, because the checksums would be lost.
 | `file_size` | INTEGER NULL | Bytes |
 | `verified_at` | TIMESTAMPTZ NULL | When the server checked the file. Check `ck_photos_verified`: only with a checksum and a size above zero |
 | `verification_error` | VARCHAR(255) NULL | Why the last check failed |
+
+## Signature reviews and result recorder (increment 24, migration `f8c3a6d1b725`)
+
+Additive; no existing row changes. Downgrade refuses while any review exists
+or any line has a known recorder.
+
+| Table / column | Type | Meaning |
+|---|---|---|
+| `sign_reviews` | table | What a signer was shown (`app/core/review.py`) |
+| `sign_reviews.project_id` | INTEGER NOT NULL → projects (CASCADE) | Scope |
+| `sign_reviews.external_token_id` | INTEGER NULL → external_sign_tokens (SET NULL) | The link it was shown through; NULL for in-app |
+| `sign_reviews.signoff_role_id`, `role_name` | INTEGER NULL (SET NULL), VARCHAR(255) | The role being signed |
+| `sign_reviews.method` | VARCHAR(20) | `external_link` or `in_app` |
+| `sign_reviews.content` | JSONB NOT NULL | The reviewed lines: criteria, result, value, limits, conditions, notes, recorder, roles, drawing revisions, verified photo ids with SHA-256 |
+| `sign_reviews.digest` | VARCHAR(64) NOT NULL (`ck_sign_reviews_digest`: 64 characters) | SHA-256 of `content` as canonical JSON |
+| `sign_reviews.line_count`, `reviewed_by`, `created_at` | | |
+| `itp_signatures.review_id` | INTEGER NULL → sign_reviews (SET NULL) | The review the signature covers; NULL on older signatures |
+| `itp_items.result_recorded_by`, `result_recorded_by_sub`, `result_recorded_at` | VARCHAR(255), VARCHAR(255), TIMESTAMPTZ, all NULL | Who last recorded the result (decision A). NULL on lines recorded before increment 24: their hold points wait until the result is recorded again |

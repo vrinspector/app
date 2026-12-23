@@ -14,6 +14,11 @@ export function extractErrorMessage(err: Error): string {
     if (typeof errDetail === "string") {
       return errDetail
     }
+    // Increment 24: a refused signature says what changed (detail.message
+    // plus detail.changes).
+    if (errDetail && typeof errDetail.message === "string") {
+      return errDetail.message
+    }
     if (!err.response) {
       return "Could not reach the VR Inspector server. Check your connection and try again."
     }
@@ -21,6 +26,15 @@ export function extractErrorMessage(err: Error): string {
   }
   if (err.message) return err.message
   return "Something went wrong."
+}
+
+/** The "what changed" list of a refused signature (increment 24), if any. */
+export function errorChanges(err: unknown): string[] {
+  if (!(err instanceof AxiosError)) return []
+  const changes = (err.response?.data as any)?.detail?.changes
+  return Array.isArray(changes)
+    ? changes.filter((c): c is string => typeof c === "string")
+    : []
 }
 
 /** HTTP status of an API error, if it is one. */

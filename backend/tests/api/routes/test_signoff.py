@@ -29,7 +29,13 @@ from tests.utils.domain import (
     headers,
     invite,
 )
-from tests.utils.itp import apply_template, create_area, create_template
+from tests.utils.itp import (
+    apply_template,
+    create_area,
+    create_template,
+    name_signer,
+    sign_line,
+)
 from tests.utils.s3 import FakeS3
 from tests.utils.weather import FakeOpenMeteo
 
@@ -97,16 +103,22 @@ def _ready_rebar(
             headers=s["ih"],
         )
         assert r.status_code == 200, r.text
-    r = client.post(
-        f"{V1}/itp-items/{items['rebar']['id']}/signatures",
-        json={"signoff_role_id": s["roles"]["Site engineer"]["id"]},
-        headers=s["oh"],
-    )
+    # Decision A: the owner, named on the role, releases what the inspector
+    # recorded.
+    site = s["roles"]["Site engineer"]["id"]
+    name_signer(client, s["oh"], site, OWNER["email"])
+    r = sign_line(client, s["oh"], items["rebar"]["id"], site)
     assert r.status_code == 201, r.text
 
 
 def _raw(link: dict[str, Any]) -> str:
     return str(link["link"]).rsplit("/sign/", 1)[1]
+
+
+def _reviewed(client: TestClient, raw: str) -> dict[str, Any]:
+    """Open the signing page; the review fields to send back with a signature."""
+    page = client.get(f"{V1}/sign/{raw}").json()
+    return {"review_id": page["review_id"], "review_digest": page["review_digest"]}
 
 
 def test_tokens_are_long_random_and_stored_only_as_a_hash() -> None:
@@ -182,7 +194,13 @@ def test_send_links_then_sign_by_link_end_to_end(
 
     # Bad submissions are refused and do not use the link up.
     sign = f"{V1}/sign/{raw}"
-    good = {"signer_name": "Casey Client", "signature_png": _png(), "confirm": True}
+    good = {
+        "signer_name": "Casey Client",
+        "signature_png": _png(),
+        "confirm": True,
+        "review_id": page["review_id"],
+        "review_digest": page["review_digest"],
+    }
     r = client.post(sign, json={**good, "confirm": False})
     assert r.status_code == 422 and "confirm" in r.json()["detail"]
     not_png = "data:image/png;base64," + base64.b64encode(b"GIF89a" * 10).decode()
@@ -251,8 +269,9 @@ def test_link_rules_permissions_expiry_revoke_and_reminders(
     r = client.post(url, json={"signoff_role_id": 999999}, headers=s["ih"])
     assert r.status_code == 422
 
-    # Site engineer's lines are signed in the app; a link for the client
-    # engineer can be sent to a different address.
+    # Site engineer's lines are signed in the app. A link for the client
+    # engineer cannot go to a stand-in for a hold point (decision A: only the
+    # signer named on the role releases it).
     _ready_rebar(client, s)
     r = client.post(url, json={"signoff_role_id": site_role}, headers=s["ih"])
     assert r.status_code == 409 and "already signed every line" in r.json()["detail"]
@@ -261,9 +280,11 @@ def test_link_rules_permissions_expiry_revoke_and_reminders(
         json={"signoff_role_id": client_role, "signer_email": "deputy@example.com"},
         headers=s["ih"],
     )
+    assert r.status_code == 409 and CLIENT_EMAIL in r.json()["detail"]
+    r = client.post(url, json={"signoff_role_id": client_role}, headers=s["ih"])
     assert r.status_code == 201
     first = r.json()["links"][0]
-    assert first["signer_email"] == "deputy@example.com"
+    assert first["signer_email"] == CLIENT_EMAIL
 
     # A second request for the same role replaces the first link.
     second = client.post(
@@ -328,7 +349,12 @@ def test_link_rules_permissions_expiry_revoke_and_reminders(
 
     # A used link cannot be withdrawn; a voided ITP sends nothing.
     fifth = client.post(url, json={}, headers=s["ih"]).json()["links"][0]
-    good = {"signer_name": "C", "signature_png": _png(), "confirm": True}
+    good = {
+        "signer_name": "C",
+        "signature_png": _png(),
+        "confirm": True,
+        **_reviewed(client, _raw(fifth)),
+    }
     assert client.post(f"{V1}/sign/{_raw(fifth)}", json=good).status_code == 200
     r = client.post(f"{V1}/sign-links/{fifth['id']}/revoke", headers=s["ih"])
     assert r.status_code == 409
@@ -344,19 +370,26 @@ def test_nothing_ready_keeps_the_link(client: TestClient, tenant: FakeTenant) ->
     link = client.post(
         f"{V1}/itps/{s['itp']['id']}/sign-links", json={}, headers=s["ih"]
     ).json()["links"][0]
+    reviewed = _reviewed(client, _raw(link))
     # The client engineer signs in the app instead (signed in as themselves).
     client_user = {"sub": "auth0|client-1", "email": CLIENT_EMAIL, "name": "Casey"}
     invite(client, s["oh"], s["project"]["id"], CLIENT_EMAIL, "viewer")
-    r = client.post(
-        f"{V1}/itp-items/{s['items']['rebar']['id']}/signatures",
-        json={"signoff_role_id": s["roles"]["Client engineer"]["id"]},
-        headers=headers(tenant, client_user),
+    r = sign_line(
+        client,
+        headers(tenant, client_user),
+        s["items"]["rebar"]["id"],
+        s["roles"]["Client engineer"]["id"],
     )
     assert r.status_code == 201
-    good = {"signer_name": "C", "signature_png": _png(), "confirm": True}
+    good = {"signer_name": "C", "signature_png": _png(), "confirm": True, **reviewed}
     r = client.post(f"{V1}/sign/{_raw(link)}", json=good)
-    assert r.status_code == 409 and "Nothing is ready" in r.json()["detail"]
-    assert client.get(f"{V1}/sign/{_raw(link)}").status_code == 200
+    assert r.status_code == 409
+    assert r.json()["detail"]["changes"] == [
+        f"{s['itp']['doc_number']} line 2 “Reinforcement inspected before pour” "
+        "is no longer ready to sign."
+    ]
+    page = client.get(f"{V1}/sign/{_raw(link)}").json()
+    assert page["ready_count"] == 0 and page["review_id"] is None
 
 
 def test_area_pack_one_link_one_visit_signs_every_itp(
@@ -391,7 +424,13 @@ def test_area_pack_one_link_one_visit_signs_every_itp(
     page = client.get(f"{V1}/sign/{_raw(link)}").json()
     assert page["kind"] == "area" and page["area_name"] == "Level 3"
     assert len(page["documents"]) == 2 and page["ready_count"] == 2
-    good = {"signer_name": "Casey Client", "signature_png": _png(), "confirm": True}
+    good = {
+        "signer_name": "Casey Client",
+        "signature_png": _png(),
+        "confirm": True,
+        "review_id": page["review_id"],
+        "review_digest": page["review_digest"],
+    }
     r = client.post(f"{V1}/sign/{_raw(link)}", json=good)
     assert r.status_code == 200 and r.json()["signed_lines"] == 2
     assert r.json()["documents"] == 2
@@ -487,6 +526,7 @@ def test_pack_html_shows_lines_evidence_and_stamps(
         "signer_name": "Casey <b>Client</b>",
         "signature_png": _png(),
         "confirm": True,
+        **_reviewed(client, _raw(link)),
     }
     assert (
         client.post(

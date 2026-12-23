@@ -21,8 +21,19 @@ Signed-in (members of the ITP's / area's project; 404 object hiding):
 
 No account (the link is the credential):
 
-    GET    /sign/{token}                    → what the link signs, line by line
-    POST   /sign/{token}                    → sign every ready line, once
+    GET    /sign/{token}                    → what the link signs, line by line,
+                                              and the server-held review of it
+    POST   /sign/{token}                    → sign exactly the reviewed lines, once
+    GET    /sign/{token}/photos/{id}        → a short-lived link to one verified
+                                              photo of a line the link's role signs
+
+Increment 24: a signature covers exactly what was reviewed. Opening the link
+writes a review (``app/core/review.py``); signing sends its id and digest,
+and the server rebuilds it with the lines locked. If anything changed, nothing
+is signed and the signer is told what changed (409, ``changes``). Lines that
+a signed hold point releases are not signed in the same visit: they were not
+reviewed. A hold point is ready only for the signer named on its role, and
+never for whoever recorded its result (decision A).
 
 Who may do what: any member reads links and packs (viewers too — a pack is
 a read-out, like a report); owners and inspectors send, remind and withdraw
@@ -46,7 +57,13 @@ from app.api.authz import (
     require_project_member,
 )
 from app.api.deps import CurrentUser, SessionDep
-from app.api.itp_state import ItpState, load_itp_states, out_of_tolerance, result_label
+from app.api.itp_state import (
+    ItpState,
+    digest_of,
+    load_itp_states,
+    out_of_tolerance,
+    result_label,
+)
 from app.core import packs
 from app.core.config import settings
 from app.core.email import (
@@ -55,6 +72,7 @@ from app.core.email import (
     sign_request_email,
     witness_notice_email,
 )
+from app.core.review import describe_changes, lock_lines, review_content, save_review
 from app.core.signing import (
     GONE_MESSAGES,
     INVALID_LINK,
@@ -75,6 +93,7 @@ from app.models import (
     ExternalSignToken,
     ItpSignature,
     ItpSignPack,
+    Photo,
     Project,
     ProjectArea,
     ProjectItp,
@@ -85,7 +104,10 @@ from app.models import (
     SignLinkPublic,
     SignoffRole,
     SignPackPublic,
+    SignPhoto,
+    SignPhotoUrl,
     SignResult,
+    SignReview,
     SignSessionPublic,
     SignSubmit,
     WitnessNoticeCreate,
@@ -288,7 +310,11 @@ def _issue(
     db.commit()
     db.refresh(token)
     assert token.id is not None and token.expires_at is not None
-    ready = [rl for rl in role_lines(states, role.id or 0) if rl.sign_state == "ready"]
+    ready = [
+        rl
+        for rl in role_lines(states, role.id or 0, signer_email)
+        if rl.sign_state == "ready"
+    ]
     rendered = sign_request_email(
         project=scope.project,
         role_name=role.role_name,
@@ -344,6 +370,7 @@ def _request_links(
                 detail=f"{role.role_name} has no signer email — enter one, or add "
                 "it under Sign-off roles",
             )
+        lines = role_lines(states, role.id or 0, str(email))
         if not any(rl.sign_state == "ready" for rl in lines):
             raise conflict(_nothing_ready(role, lines))
         link = _issue(
@@ -372,6 +399,7 @@ def _request_links(
                 f"{role.role_name}: no signer email — add one under Sign-off roles"
             )
             continue
+        lines = role_lines(states, role.id or 0, role.signer_email)
         if not any(rl.sign_state == "ready" for rl in lines):
             skipped.append(f"{role.role_name}: nothing ready to sign yet")
             continue
@@ -394,9 +422,10 @@ def _request_links(
 def _nothing_ready(role: SignoffRole, lines: list[RoleLine]) -> str:
     if lines and all(rl.sign_state == "signed" for rl in lines):
         return f"{role.role_name} has already signed every line"
-    reason = next((rl.reason for rl in lines if rl.reason), None)
+    reasons = list(dict.fromkeys(rl.reason for rl in lines if rl.reason))
+    shown = "; ".join(r[0].lower() + r[1:] for r in reasons[:3])
     return f"Nothing is ready for {role.role_name} to sign yet" + (
-        f" ({reason.lower()})" if reason else ""
+        f" ({shown})" if shown else ""
     )
 
 
@@ -507,7 +536,7 @@ def remind_sign_link(
     role = session.get(SignoffRole, token.signoff_role_id)
     assert role is not None  # CASCADE removes the token with its role
     states = scope.states(session)
-    lines = role_lines(states, role.id or 0)
+    lines = role_lines(states, role.id or 0, token.signer_email)
     if not any(rl.sign_state == "ready" for rl in lines):
         raise conflict(_nothing_ready(role, lines))
     return _issue(
@@ -712,8 +741,10 @@ def _open_token(db: Session, raw: str, *, lock: bool = False) -> ExternalSignTok
     return token
 
 
-def _sign_documents(states: list[ItpState], role_id: int) -> list[SignDocument]:
-    by_item = {id(rl.line): rl for rl in role_lines(states, role_id)}
+def _sign_documents(
+    states: list[ItpState], role_id: int, signer_email: str
+) -> list[SignDocument]:
+    by_item = {id(rl.line): rl for rl in role_lines(states, role_id, signer_email)}
     docs: list[SignDocument] = []
     for state in states:
         if state.itp.status == "voided":
@@ -742,6 +773,27 @@ def _sign_documents(states: list[ItpState], role_id: int) -> list[SignDocument]:
                     needs_you=rl is not None,
                     sign_state=rl.sign_state if rl else None,
                     waiting_reason=rl.reason if rl else None,
+                    photos=[
+                        SignPhoto(
+                            id=p.id or 0,
+                            shot_slot=p.shot_slot,
+                            sha256=p.sha256 or "",
+                            captured_at=p.captured_at,
+                            filename=p.filename,
+                        )
+                        for p in line.evidence
+                    ]
+                    if rl is not None
+                    else [],
+                    drawings=[
+                        (pin.drawing_title or f"Drawing {pin.drawing_id}")
+                        + (
+                            f" rev {pin.drawing_revision}"
+                            if pin.drawing_revision
+                            else ""
+                        )
+                        for pin in line.pins
+                    ],
                 )
             )
         docs.append(
@@ -764,7 +816,26 @@ def open_signing_link(token: str, session: SessionDep) -> Any:
     role = session.get(SignoffRole, link.signoff_role_id)
     assert role is not None and link.expires_at is not None
     states = scope.states(session)
-    lines = role_lines(states, role.id or 0)
+    lines = role_lines(states, role.id or 0, link.signer_email)
+    ready = [rl for rl in lines if rl.sign_state == "ready"]
+    review = (
+        save_review(
+            session,
+            project_id=scope.project.id or 0,
+            role_id=role.id,
+            role_name=role.role_name,
+            method="external_link",
+            content=review_content(ready),
+            reviewed_by=link.signer_email,
+            token_id=link.id,
+        )
+        if ready
+        else None
+    )
+    review_id, review_digest = (
+        (review.public_id, review.digest) if review is not None else (None, None)
+    )
+    session.commit()
     pack_url: str | None = None
     try:
         pack, _ = packs.ensure_pack(
@@ -785,11 +856,24 @@ def open_signing_link(token: str, session: SessionDep) -> Any:
         party=role.party,
         signer_email=link.signer_email,
         expires_at=link.expires_at,
-        documents=_sign_documents(states, role.id or 0),
-        ready_count=sum(1 for rl in lines if rl.sign_state == "ready"),
+        documents=_sign_documents(states, role.id or 0, link.signer_email),
+        ready_count=len(ready),
         waiting_count=sum(1 for rl in lines if rl.sign_state == "waiting"),
         signed_count=sum(1 for rl in lines if rl.sign_state == "signed"),
         pack_url=pack_url,
+        review_id=review_id,
+        review_digest=review_digest,
+    )
+
+
+def _changed(changes: list[str]) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "message": "Something changed after you opened this page, so nothing "
+            "was signed. Review the lines again, then sign.",
+            "changes": changes,
+        },
     )
 
 
@@ -809,13 +893,40 @@ def submit_signature(
     except SignatureImageError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    if payload.review_id is None or not payload.review_digest:
+        raise HTTPException(
+            status_code=422,
+            detail="Reload this page and review the lines before signing",
+        )
+
+    # One submission at a time per link (the second waits, then finds it used).
     link = _open_token(session, token, lock=True)
     scope = Scope.of_token(session, link)
     role = session.get(SignoffRole, link.signoff_role_id)
     assert role is not None and role.id is not None and link.id is not None
-    if not any(
-        rl.sign_state == "ready" for rl in role_lines(scope.states(session), role.id)
-    ):
+    review = session.exec(
+        select(SignReview)
+        .where(SignReview.public_id == payload.review_id)
+        .where(SignReview.external_token_id == link.id)
+    ).first()
+    if review is None or review.digest != payload.review_digest:
+        raise _changed(["This page is out of date."])
+
+    # Recheck what was reviewed with the lines locked: recording a result,
+    # adding a photo or signing in the app waits until this commits.
+    lock_lines(session, scope.itps)
+    states = scope.states(session)
+    ready = [
+        rl
+        for rl in role_lines(states, role.id, link.signer_email)
+        if rl.sign_state == "ready"
+    ]
+    current = review_content(ready)
+    if digest_of(current) != review.digest:
+        changes = describe_changes(review.content, current)
+        session.rollback()
+        raise _changed(changes)
+    if not ready:  # pragma: no cover - a review is only written with ready lines
         raise conflict(
             "Nothing is ready for your signature yet. This link still works — "
             "come back when the project team tells you the work is ready."
@@ -849,37 +960,27 @@ def submit_signature(
             gps_lng=gps_lng,
             weather=stamp,
             signature_s3_key=key,
+            review_id=review.id,
         )
 
+    # Exactly the reviewed lines. Lines a signed hold point releases are not
+    # signed now: they were not reviewed, so they need fresh consent.
     signed_lines = 0
     touched: set[int] = set()
-    # Signing a hold point can release the lines behind it; take every line
-    # that becomes ready in the same visit (bounded by the number of lines).
-    for _ in range(sum(len(s.items) for s in scope.states(session)) + 1):
-        ready = [
-            rl
-            for rl in role_lines(scope.states(session), role.id)
-            if rl.sign_state == "ready"
-        ]
-        if not ready:
-            break
-        for rl in ready:
-            itp_id = rl.state.itp.id or 0
-            session.add(signature(itp_id, rl.line.item.id))
-            touched.add(itp_id)
-            signed_lines += 1
-        session.flush()
+    for rl in ready:
+        itp_id = rl.state.itp.id or 0
+        session.add(signature(itp_id, rl.line.item.id))
+        touched.add(itp_id)
+        signed_lines += 1
     for itp_id in sorted(touched):
         session.add(signature(itp_id, None))
     link.used_at = signed_at
     session.add(link)
     session.commit()
 
-    remaining = sum(
-        1
-        for rl in role_lines(scope.states(session), role.id)
-        if rl.sign_state == "waiting"
-    )
+    after = role_lines(scope.states(session), role.id, link.signer_email)
+    remaining = sum(1 for rl in after if rl.sign_state == "waiting")
+    now_ready = sum(1 for rl in after if rl.sign_state == "ready")
     area_ids = {i.area_id for i in scope.itps if i.id in touched and i.area_id}
     if scope.area is not None and scope.area.id:
         area_ids.add(scope.area.id)
@@ -895,7 +996,26 @@ def submit_signature(
         signed_at=signed_at,
         weather=stamp,
         still_waiting=remaining,
+        now_ready=now_ready,
     )
+
+
+@router.get("/sign/{token}/photos/{photo_id}", response_model=SignPhotoUrl)
+def open_signing_photo(token: str, photo_id: int, session: SessionDep) -> Any:
+    """A short-lived link to one verified photo of a line this link signs.
+
+    Only while the link works, and only photos of lines that need the link's
+    role; anything else is "not found".
+    """
+    link = _open_token(session, token)
+    photo = session.get(Photo, photo_id)
+    if photo is None or photo.itp_item_id is None or photo.verified_at is None:
+        raise not_found("Photo not found")
+    scope = Scope.of_token(session, link)
+    lines = role_lines(scope.states(session), link.signoff_role_id)
+    if not any(p.id == photo.id for rl in lines for p in rl.line.evidence):
+        raise not_found("Photo not found")
+    return SignPhotoUrl(url=storage.presign_get(photo.s3_key))
 
 
 # ── Automatic reminders (run on a schedule; see app/sign_reminders.py) ──────
@@ -926,7 +1046,10 @@ def send_due_reminders(db: Session, now: datetime | None = None) -> int:
         if role is None or role.id is None:  # pragma: no cover - CASCADE
             continue
         states = scope.states(db)
-        if not any(rl.sign_state == "ready" for rl in role_lines(states, role.id)):
+        if not any(
+            rl.sign_state == "ready"
+            for rl in role_lines(states, role.id, token.signer_email)
+        ):
             continue
         _issue(
             db,

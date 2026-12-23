@@ -51,7 +51,7 @@ import {
 import { drawingsQuery, itpKeys } from "@/lib/queries"
 import { weatherText } from "@/lib/signoff"
 import { cn } from "@/lib/utils"
-import { extractErrorMessage } from "@/utils"
+import { errorStatus, extractErrorMessage } from "@/utils"
 
 import { ClassificationChip } from "./ItpBadges"
 import { LineCriteria, LinePhotos, MeasuredValue } from "./ItpLineEvidence"
@@ -607,6 +607,7 @@ export function ItpItemRow({
           setSigning(null)
           refresh()
         }}
+        onChanged={refresh}
       />
     </li>
   )
@@ -665,11 +666,13 @@ function SignDialog({
   role,
   onClose,
   onSigned,
+  onChanged,
 }: {
   item: ItpItemPublic
   role: ItpRoleRef | null
   onClose: () => void
   onSigned: () => void
+  onChanged: () => void
 }) {
   const { showSuccessToast, showErrorToast } = useCustomToast()
   const [name, setName] = useState("")
@@ -685,6 +688,9 @@ function SignDialog({
         path: { item_id: item.id },
         body: {
           signoff_role_id: role.id,
+          // Increment 24: sign the line exactly as shown; if it changed
+          // meanwhile the server refuses and the line is reloaded.
+          review_digest: item.review_digest ?? null,
           signer_name: name.trim() || null,
           gps_lat: position?.lat ?? null,
           gps_lng: position?.lng ?? null,
@@ -695,7 +701,11 @@ function SignDialog({
       showSuccessToast(`Signed as ${role?.role_name}`)
       onSigned()
     },
-    onError: (error: Error) => showErrorToast(extractErrorMessage(error)),
+    onError: (error: Error) => {
+      showErrorToast(extractErrorMessage(error))
+      // The line changed under the signer: show it as it is now.
+      if (errorStatus(error) === 409) onChanged()
+    },
   })
 
   return (

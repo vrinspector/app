@@ -1587,3 +1587,40 @@ the three-shot walk in `tests/demo/itp.spec.ts`.
 132. **The server keeps its own copy instead of relying on S3 versioning**, so
      nothing has to be switched on in AWS. Uploads that were never saved stay
      in the bucket, as before; a clean-up rule for them can be set at RG-3.
+
+## Increment 24 — signatures cover exactly what was reviewed (Block 12)
+
+A signature is written only for what the signer actually looked at. If
+anything on those lines changes between opening and signing, nothing is
+signed and the signer is shown what changed.
+
+| Where | What |
+|---|---|
+| Signing page (link) | Each line to sign shows its linked drawing revisions and **See the photos** (the verified photos, opened through this link only). If something changed, an amber box lists it ("… line 3 “Rebar”: the photo evidence changed."), the lines reload and the review box must be ticked again |
+| Signing page, after signing | When the signature released a hold point: "N more lines are now ready … not signed: the project team will send you a new link" |
+| ITP line, Sign | Signs the line as shown; if it changed meanwhile, the message says so and the line reloads |
+| Hold point | Released only by the signer named on the role, never by whoever recorded its result. The reasons show on the line and in the signing page ("You recorded this result; a hold point is released by someone else", "Only … can release this hold point", "… record it again …") |
+| Help | ITPs section: hold points and signing links |
+
+Demo: signing pages and in-app signing send the review back. The demo has one
+person, so it does not apply decision A; the real API does.
+
+Tests: `backend/tests/api/routes/test_sign_reviews.py` (a line added, a photo
+swapped or a condition edited between opening and signing writes no
+signature; two submissions at once give one; the recorder cannot release their
+own hold point), the migration test, `src/test/signing.test.tsx`, and the
+demo walks.
+
+### Decisions for the owner (increment 24)
+
+133. **Decision A replaces decision 43 for hold points.** A hold point needs a
+     signer email on its role; a project owner no longer signs in its place.
+     Other lines keep the owner stand-in. Projects whose hold-point roles have
+     no signer email need one added before their hold points can be released.
+134. **Results recorded before this increment** have no recorder on file. Their
+     hold points wait until someone records the result again (tap the same
+     result); lines already signed stay signed.
+135. **A signing link to another address** ("Send to one person") can still be
+     sent, but it cannot release a hold point: only the role's own signer can.
+136. **A change anywhere in the reviewed lines stops the whole signature**, even
+     a line becoming ready. The signer reviews the updated page and signs once.

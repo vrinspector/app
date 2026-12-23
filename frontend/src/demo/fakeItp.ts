@@ -44,6 +44,7 @@ import {
 } from "@/lib/itp"
 import { STARTER_LIBRARY } from "@/lib/itpLibrary"
 import { registerSignoffRoutes } from "./fakeSignoff"
+import { demoDigest } from "./reviewDigest"
 import { SAMPLE_SHA256 } from "./seed"
 
 type Body = Record<string, unknown>
@@ -284,7 +285,25 @@ export function registerItpRoutes(ctx: ItpContext) {
           tag_number: p.tag_number,
           status: p.status,
         })),
+      result_recorded_by: null,
+      review_digest: lineDigest(s),
     }
+  }
+
+  /** Increment 24: what a signer reviews on a line, as a short digest. */
+  function lineDigest(s: ReturnType<typeof itemStates>[number]): string {
+    const { item } = s
+    return demoDigest([
+      item.requirement,
+      item.status,
+      item.measured_value,
+      item.conditions,
+      item.notes,
+      item.role_ids,
+      ctx.photos
+        .filter((p) => p.itp_item_id === item.id && p.verified_at)
+        .map((p) => p.id),
+    ])
   }
 
   function outOfTolerance(item: ItemRow): boolean | null {
@@ -1057,6 +1076,18 @@ export function registerItpRoutes(ctx: ItpContext) {
     }
     if (item.status === "pass" && !state.evidenced) {
       fail(409, `This line needs ${gapMessage(state)} before it can be signed`)
+    }
+    // Increment 24: sign only the line as it was reviewed. (Decision A —
+    // a hold point released only by the named signer, never by whoever
+    // recorded it — is enforced by the real API; the demo has one person.)
+    if (!body.review_digest) {
+      fail(422, "Open the line again and review it before signing")
+    }
+    if (body.review_digest !== lineDigest(state)) {
+      fail(
+        409,
+        "This line changed after you opened it, so it was not signed. Review it again, then sign.",
+      )
     }
     if (role.signer_email) {
       if (role.signer_email.toLowerCase() !== me.toLowerCase()) {

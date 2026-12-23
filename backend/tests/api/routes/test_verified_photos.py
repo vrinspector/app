@@ -32,7 +32,7 @@ from tests.utils.domain import (
     upload_drawing,
     upload_photo,
 )
-from tests.utils.itp import apply_template, create_template
+from tests.utils.itp import apply_template, create_template, name_signer, sign_line
 from tests.utils.s3 import FakeS3, browser_put, heic, jpeg
 
 TEMPLATE: dict[str, Any] = {
@@ -354,11 +354,10 @@ def test_a_later_upload_to_the_same_link_cannot_change_signed_evidence(
         photo = _register(client, h, item, key, shot_slot=slot).json()
         originals[key] = (photo["s3_key"], data)
     assert _pass(client, h, item).status_code == 200
-    r = client.post(
-        f"{V1}/itp-items/{item}/signatures",
-        json={"signoff_role_id": s["role"]},
-        headers=h,
-    )
+    # Decision A: the inspector, named on the role, releases what the owner
+    # recorded.
+    name_signer(client, h, s["role"], DEFAULT_EMAIL)
+    r = sign_line(client, s["ih"], item, s["role"])
     assert r.status_code == 201, r.text
 
     pack = client.post(f"{V1}/itps/{s['itp']['id']}/packs", headers=h).json()

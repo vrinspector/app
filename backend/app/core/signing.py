@@ -36,7 +36,7 @@ from typing import Any
 from app.api.itp_state import ItemState, ItpState
 from app.core.config import settings
 from app.core.weather import weather
-from app.models import ExternalSignToken, Project
+from app.models import ExternalSignToken, Project, SignoffRole
 
 # 32 bytes → 43 URL-safe characters, 256 bits of entropy.
 TOKEN_BYTES = 32
@@ -99,8 +99,15 @@ class RoleLine:
     reason: str | None
 
 
-def role_lines(states: list[ItpState], role_id: int) -> list[RoleLine]:
-    """Every line of these ITPs that needs ``role_id``, with where it stands."""
+def role_lines(
+    states: list[ItpState], role_id: int, signer_email: str | None = None
+) -> list[RoleLine]:
+    """Every line of these ITPs that needs ``role_id``, with where it stands.
+
+    ``signer_email`` is who would sign (the link's address): a hold point is
+    ready only for the signer named on the role, and never for the person who
+    recorded its result (decision A, increment 24).
+    """
     out: list[RoleLine] = []
     for state in states:
         if state.itp.status == "voided":
@@ -108,11 +115,55 @@ def role_lines(states: list[ItpState], role_id: int) -> list[RoleLine]:
         for line in state.items:
             if role_id not in {r.id for r in line.roles}:
                 continue
-            out.append(RoleLine(state, line, *_where(line, role_id)))
+            out.append(RoleLine(state, line, *_where(line, role_id, signer_email)))
     return out
 
 
-def _where(line: ItemState, role_id: int) -> tuple[str, str | None]:
+def same_email(a: str | None, b: str | None) -> bool:
+    return bool(a) and bool(b) and str(a).strip().lower() == str(b).strip().lower()
+
+
+SELF_RELEASE = "You recorded this result; a hold point is released by someone else"
+
+
+def hold_release_problem(
+    line: ItemState, role: SignoffRole, *, email: str | None, sub: str | None = None
+) -> str | None:
+    """Why this person cannot release this hold point for ``role`` (decision A).
+
+    None when they can, or when the line is not a hold point. Owner decision
+    2026-12-17: only the signer named on the role releases a hold point, never
+    the person who recorded the line's result; the role must name a signer
+    first, and a result recorded before the app kept its recorder must be
+    recorded again.
+    """
+    item = line.item
+    if item.classification != "hold":
+        return None
+    if not role.signer_email:
+        return (
+            f"A hold point is released only by the signer named on the role: "
+            f"add {role.role_name}'s signer email under Sign-off roles first"
+        )
+    if email is not None and not same_email(email, role.signer_email):
+        return f"Only {role.signer_email} can release this hold point"
+    if item.status != "pending" and not (
+        item.result_recorded_by or item.result_recorded_by_sub
+    ):
+        return (
+            "The result was recorded before the app kept who recorded it — "
+            "record it again before this hold point is released"
+        )
+    if (sub is not None and item.result_recorded_by_sub == sub) or same_email(
+        email, item.result_recorded_by
+    ):
+        return SELF_RELEASE
+    return None
+
+
+def _where(
+    line: ItemState, role_id: int, signer_email: str | None = None
+) -> tuple[str, str | None]:
     item = line.item
     if any(s.signoff_role_id == role_id for s in line.signatures):
         return "signed", None
@@ -129,6 +180,10 @@ def _where(line: ItemState, role_id: int) -> tuple[str, str | None]:
         if line.unverified_count:
             return "waiting", "Photo evidence still to be checked"
         return "waiting", "Photo evidence still to be added"
+    role = next(r for r in line.roles if r.id == role_id)
+    problem = hold_release_problem(line, role, email=signer_email)
+    if problem is not None:
+        return "waiting", problem
     return "ready", None
 
 
