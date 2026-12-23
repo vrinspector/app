@@ -72,6 +72,11 @@ from app.api.authz import (
     not_found,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.records import (
+    drawing_records,
+    ensure_pin_changeable,
+    refuse_deletion,
+)
 from app.core.drawing_revisions import next_revision_label, normalize_revision_label
 from app.core.storage import DRAWING_EXTENSIONS, storage
 from app.models import (
@@ -417,6 +422,13 @@ def delete_drawing(
         .order_by(col(Drawing.created_at).desc(), col(Drawing.id).desc())
     ).all()
     doomed = [drawing] if revision_only else list(series) or [drawing]
+    # Increment 25: a sheet that carries a signed record (a pin of a signed-off
+    # finding or a signed ITP line, or a revision a signer reviewed) stays.
+    refuse_deletion(
+        "drawing revision" if revision_only else "drawing",
+        drawing_records(session, [row.id for row in doomed if row.id is not None]),
+        instead="Upload a new revision instead; earlier revisions stay on record.",
+    )
     # Pins go with the drawing (FK ON DELETE CASCADE, as in the legacy schema).
     # The S3 object is removed best-effort, matching the increment 04 decision
     # for single photos; the legacy router left it to the bucket lifecycle.
@@ -494,6 +506,9 @@ def create_pin(
     ensure_current_revision(drawing)
     if payload.finding_id is not None:
         ensure_finding_in_project(session, payload.finding_id, drawing.project_id)
+    ensure_pin_changeable(
+        session, None, finding_id=payload.finding_id, itp_item_id=payload.itp_item_id
+    )
     if payload.itp_item_id is not None:
         ensure_itp_item_in_project(session, payload.itp_item_id, drawing.project_id)
     pin = InspectionPin.model_validate(
@@ -526,6 +541,17 @@ def update_pin(
     if not updates and not confirmed:
         raise _no_fields()
     ensure_current_revision(drawing)
+    relinking = any(
+        key in updates and updates[key] != getattr(pin, key)
+        for key in ("finding_id", "itp_item_id")
+    )
+    ensure_pin_changeable(
+        session,
+        pin,
+        finding_id=updates.get("finding_id"),
+        itp_item_id=updates.get("itp_item_id"),
+        relinking=relinking,
+    )
     moved = bool({"x_pct", "y_pct", "page_number"} & updates.keys())
     if (moved or confirmed) and pin.position_check:
         # Increment 14.5: a carried pin is settled once someone confirms it
@@ -548,5 +574,6 @@ def update_pin(
 def delete_pin(pin_id: int, session: SessionDep, current_user: CurrentUser) -> None:
     pin, drawing = get_authorized_pin(session, pin_id, current_user, roles=WRITE_ROLES)
     ensure_current_revision(drawing)
+    ensure_pin_changeable(session, pin, deleting=True)
     session.delete(pin)
     session.commit()

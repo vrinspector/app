@@ -53,6 +53,7 @@ const api = vi.hoisted(() => ({
   deleteInspection: vi.fn(),
   signoffInspection: vi.fn(),
   reopenInspection: vi.fn(),
+  listAmendments: vi.fn(),
   listFindings: vi.fn(),
   listPhotos: vi.fn(),
 }))
@@ -75,6 +76,7 @@ vi.mock("@/client", () => ({
     deleteInspection: api.deleteInspection,
     signoffInspection: api.signoffInspection,
     reopenInspection: api.reopenInspection,
+    listAmendments: api.listAmendments,
   },
   // The inspection screen's findings + photos sections (increment 08) are
   // exercised in findings.test.tsx; here they just need to load empty.
@@ -215,6 +217,7 @@ beforeEach(() => {
   api.listInspections.mockResolvedValue(ok(inspections))
   api.listFindings.mockResolvedValue(ok([]))
   api.listPhotos.mockResolvedValue(ok([]))
+  api.listAmendments.mockResolvedValue(ok([]))
   api.readInspection.mockImplementation(async ({ path }) => {
     const inspection = inspections.find((i) => i.id === path.inspection_id)
     if (!inspection) throw notFound("Inspection not found")
@@ -501,6 +504,49 @@ describe("project screen", () => {
     )
   })
 
+  it("offers to archive a project whose signed records stop the delete", async () => {
+    const reason =
+      "This project holds 1 signed-off inspection, and signed records are never deleted. Archive it instead."
+    api.deleteProject.mockRejectedValue(
+      new AxiosError("Conflict", "ERR_BAD_REQUEST", undefined, undefined, {
+        status: 409,
+        statusText: "Conflict",
+        data: { detail: reason },
+        headers: {},
+        config: {} as never,
+      }),
+    )
+    api.updateProject.mockImplementation(async ({ body }) =>
+      ok({ ...projects[0], ...body }),
+    )
+    renderApp("/projects/7")
+    await screen.findAllByTestId("inspection-card")
+
+    await userEvent.click(await screen.findByTestId("project-actions"))
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /delete project/i }),
+    )
+    await userEvent.click(
+      within(await screen.findByTestId("confirm-dialog")).getByTestId(
+        "confirm-button",
+      ),
+    )
+    expect(await screen.findByTestId("archive-reason")).toHaveTextContent(
+      reason,
+    )
+    await userEvent.click(
+      within(screen.getByTestId("confirm-dialog")).getByTestId(
+        "confirm-button",
+      ),
+    )
+    await waitFor(() =>
+      expect(api.updateProject).toHaveBeenCalledWith({
+        path: { project_id: 7 },
+        body: { status: "archived" },
+      }),
+    )
+  })
+
   it("renders not-found inside the shell for a project the caller cannot see", async () => {
     renderApp("/projects/404")
 
@@ -584,16 +630,69 @@ describe("inspection screen", () => {
       "stacey@example.com",
     )
     await userEvent.click(screen.getByTestId("reopen-inspection"))
+    // Increment 25: reopening needs a reason.
+    const dialog = await screen.findByTestId("reopen-dialog")
+    expect(within(dialog).getByTestId("reopen-submit")).toBeDisabled()
+    await userEvent.type(
+      within(dialog).getByLabelText(/reason for reopening/i),
+      "  Torque recorded on the wrong flange ",
+    )
+    await userEvent.click(within(dialog).getByTestId("reopen-submit"))
 
     await waitFor(() =>
       expect(api.reopenInspection).toHaveBeenCalledWith({
         path: { inspection_id: 22 },
+        body: { reason: "Torque recorded on the wrong flange" },
       }),
     )
     await waitFor(() =>
       expect(screen.queryByTestId("signoff-bar")).not.toBeInTheDocument(),
     )
     expect(screen.getByTestId("signoff-inspection")).toBeInTheDocument()
+  })
+
+  it("locks a signed-off inspection: no capture, no delete", async () => {
+    renderApp("/projects/7/inspections/22")
+    expect(await screen.findByTestId("signoff-bar")).toHaveTextContent(
+      "Reopen it with a reason",
+    )
+    expect(screen.queryByRole("button", { name: /take photo/i })).toBeNull()
+    await userEvent.click(screen.getByTestId("inspection-actions"))
+    const remove = await screen.findByTestId("delete-inspection")
+    expect(remove).toHaveAttribute("data-disabled")
+    expect(screen.getByTestId("delete-inspection-locked")).toHaveTextContent(
+      "kept on record",
+    )
+  })
+
+  it("shows the sign-off history of a reopened inspection", async () => {
+    api.listAmendments.mockResolvedValue(
+      ok([
+        {
+          id: 1,
+          public_id: "a1",
+          inspection_id: 21,
+          signed_off_by: "stacey@example.com",
+          signed_off_at: "2026-12-20T15:00:00Z",
+          reason: "Wrong flange",
+          reopened_by: "field@example.com",
+          reopened_at: "2026-12-21T09:00:00Z",
+          signed_version: { findings: [{}, {}], photos: [{}] },
+          digest: "a".repeat(64),
+        },
+      ]),
+    )
+    renderApp("/projects/7/inspections/21")
+    const entry = await screen.findByTestId("signoff-history-entry")
+    expect(entry).toHaveTextContent("Signed off by stacey@example.com")
+    expect(entry).toHaveTextContent("Reopened by field@example.com")
+    expect(entry).toHaveTextContent("Reason: Wrong flange")
+    expect(entry).toHaveTextContent("2 findings, 1 photo")
+    // With history it is kept on record: delete is greyed out.
+    await userEvent.click(screen.getByTestId("inspection-actions"))
+    expect(await screen.findByTestId("delete-inspection")).toHaveAttribute(
+      "data-disabled",
+    )
   })
 
   it("edits the inspection through the actions menu with the legacy body", async () => {

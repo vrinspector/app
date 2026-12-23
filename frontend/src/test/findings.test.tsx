@@ -709,9 +709,9 @@ describe("read-only states", () => {
       expect(within(card).queryByTestId("finding-resolve")).toBeNull()
       expect(within(card).queryByTestId("finding-reopen")).toBeNull()
     }
-    // Photos can still be added to a signed-off inspection (the API allows it).
-    expect(screen.getByTestId("take-photo")).toBeInTheDocument()
-    expect(screen.getByTestId("capture-bar-photo")).toBeInTheDocument()
+    // Increment 25 (decision C): photos lock at sign-off too.
+    expect(screen.queryByTestId("take-photo")).toBeNull()
+    expect(screen.queryByTestId("capture-bar-photo")).toBeNull()
   })
 
   it("hides write actions and the capture bar from a viewer", async () => {

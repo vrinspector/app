@@ -33,6 +33,8 @@ interface PhotoViewerDialogProps {
   index: number | null
   onIndexChange: (index: number | null) => void
   canWrite: boolean
+  /** Check photo (increment 23); defaults to ``canWrite``. */
+  canVerify?: boolean
   /** Called after a delete (the ITP screen refreshes its photo counts). */
   onDeleted?: (photo: PhotoPublic) => void
   /** Called after Check photo verified one (increment 23). */
@@ -44,6 +46,7 @@ export function PhotoViewerDialog({
   index,
   onIndexChange,
   canWrite,
+  canVerify = canWrite,
   onDeleted,
   onVerified,
 }: PhotoViewerDialogProps) {
@@ -162,7 +165,7 @@ export function PhotoViewerDialog({
               <PhotoVerification
                 key={photo.id}
                 photo={photo}
-                canWrite={canWrite}
+                canWrite={canVerify}
                 onVerified={onVerified}
               />
               {photo.inspection_id !== null ? (

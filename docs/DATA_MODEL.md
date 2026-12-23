@@ -245,9 +245,10 @@ Decisions for the owner (non-blocking; say if any should change):
     their email are entered once and reused across all 40 lots.
 37. **Deleting an area with only unsigned ITPs keeps them** as whole-project
     ITPs rather than deleting them. Child areas move to the top level.
-38. **Deleting a whole project still deletes its signed ITPs**, as it deletes
-    everything else today. If signed records should stop a project being
-    deleted, that is a small change to the guards.
+38. ~~**Deleting a whole project still deletes its signed ITPs**~~ — replaced
+    by owner decision C (increment 25): a project holding signed-off
+    inspections, sign-off history or ITP signatures is never deleted; it is
+    archived. See "Closed means closed" below.
 
 ## Outbound email send log (increment 13.5, migration `f3b8d1c6a425`)
 
@@ -439,3 +440,38 @@ or any line has a known recorder.
 | `sign_reviews.line_count`, `reviewed_by`, `created_at` | | |
 | `itp_signatures.review_id` | INTEGER NULL → sign_reviews (SET NULL) | The review the signature covers; NULL on older signatures |
 | `itp_items.result_recorded_by`, `result_recorded_by_sub`, `result_recorded_at` | VARCHAR(255), VARCHAR(255), TIMESTAMPTZ, all NULL | Who last recorded the result (decision A). NULL on lines recorded before increment 24: their hold points wait until the result is recorded again |
+
+
+## Closed means closed (increment 25, migration `a4c9e2f7d318`)
+
+Owner decision C: nothing signed or signed off is deleted, including by
+deleting its parent. One rule in `backend/app/api/records.py`, used by every
+write route; the database repeats the deletion rules as `BEFORE DELETE`
+guards so a forgotten check fails closed.
+
+`inspection_amendments` — one row per reopening of a signed-off inspection.
+
+| Column | Notes |
+|---|---|
+| `inspection_id` | FK → inspections (CASCADE; an inspection with history cannot be deleted) |
+| `signed_off_by`, `signed_off_at` | the earlier sign-off |
+| `reason` | required (not blank) |
+| `reopened_by`, `reopened_by_sub`, `reopened_at` | who reopened it, when |
+| `signed_version` | JSONB: the inspection's details, findings, photos (with checksums) and finding pins as they stood while signed off |
+| `digest` | SHA-256 of `signed_version` |
+
+`itp_item_comments` — dated comments on ITP lines (`itp_item_id`, `body`,
+`author`, `author_sub`, `created_at`). A signed line's notes are locked;
+later remarks go here.
+
+Both tables are append-only: a `BEFORE UPDATE` guard refuses any change and a
+`BEFORE DELETE` guard refuses removal while the parent row exists.
+
+Delete guards (each lets its parent's own cascade through; the parent's guard
+decides): `projects` (holds a signed-off inspection, sign-off history or an
+ITP signature), `inspections` (signed off, or has history), `findings` and
+inspection `photos` (inspection signed off), ITP line `photos` (line signed),
+`drawings` and `inspection_pins` (a pin of a signed-off finding or a signed
+line). The increment 12 guards on areas, ITPs and ITP items stay.
+
+`projects.status` takes `archived` (API only; the column is free text).

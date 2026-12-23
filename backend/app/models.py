@@ -1366,6 +1366,78 @@ class PublicItpGeneration(SQLModel, table=True):
     )
 
 
+class InspectionAmendment(SQLModel, table=True):
+    """One reopening of a signed-off inspection (increment 25, decision C).
+
+    Reopening needs a reason. The earlier sign-off (who, when) and the signed
+    version of the inspection — its details, findings, photos and finding
+    pins exactly as they stood while it was closed — are kept here with their
+    SHA-256, so a later edit never rewrites what was signed. Rows are only
+    ever added; an inspection with history cannot be deleted.
+    """
+
+    __tablename__ = "inspection_amendments"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(btrim(reason)) > 0", name="ck_inspection_amendments_reason"
+        ),
+        CheckConstraint(
+            "char_length(digest) = 64", name="ck_inspection_amendments_digest"
+        ),
+    )
+
+    id: int | None = Field(default=None, sa_column=_pk_column())
+    public_id: uuid.UUID | None = Field(default=None, sa_column=_public_id_column())
+    inspection_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("inspections.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    signed_off_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    signed_off_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    reason: str = Field(sa_column=Column(Text, nullable=False))
+    reopened_by: str = Field(sa_column=Column(String(255), nullable=False))
+    reopened_by_sub: str | None = Field(default=None, sa_column=Column(String(255)))
+    reopened_at: datetime | None = Field(default=None, sa_column=_created_at_column())
+    signed_version: dict[str, Any] = Field(sa_column=Column(JSONB, nullable=False))
+    digest: str = Field(sa_column=Column(String(64), nullable=False))
+
+
+class ItpItemComment(SQLModel, table=True):
+    """A dated comment on an ITP line (increment 25, decision C).
+
+    A signed line's notes are locked; anything said about it afterwards goes
+    here, in order, with who and when. Comments are only ever added.
+    """
+
+    __tablename__ = "itp_item_comments"
+    __table_args__ = (
+        CheckConstraint(
+            "char_length(btrim(body)) > 0", name="ck_itp_item_comments_body"
+        ),
+    )
+
+    id: int | None = Field(default=None, sa_column=_pk_column())
+    public_id: uuid.UUID | None = Field(default=None, sa_column=_public_id_column())
+    itp_item_id: int = Field(
+        sa_column=Column(
+            Integer,
+            ForeignKey("itp_items.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        )
+    )
+    body: str = Field(sa_column=Column(Text, nullable=False))
+    author: str = Field(sa_column=Column(String(255), nullable=False))
+    author_sub: str | None = Field(default=None, sa_column=Column(String(255)))
+    created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
+
+
 # The seven tables that exist on the live (pre-rebuild) staging database.
 LEGACY_TABLES: tuple[str, ...] = (
     "projects",
@@ -1394,6 +1466,8 @@ DOMAIN_TABLES: tuple[str, ...] = (
     "itp_sign_packs",
     "ai_suggestions",
     "public_itp_generations",
+    "inspection_amendments",
+    "itp_item_comments",
 )
 
 
@@ -1422,7 +1496,9 @@ class UserPublic(SQLModel):
 # defaults). Responses return every table column (the legacy routers returned
 # ``dict(row)``), so the new ``public_id`` / ``user_sub`` columns ride along.
 
-ProjectStatus = Literal["active", "on_hold", "complete"]
+# Increment 25: "archived" is how a project with signed records is put away
+# (it cannot be deleted).
+ProjectStatus = Literal["active", "on_hold", "complete", "archived"]
 InspectionType = Literal[
     "civil", "structural", "mechanical", "electrical", "piping", "general"
 ]
@@ -1552,7 +1628,35 @@ class InspectionCreate(SQLModel):
     inspection_type: InspectionType | None = None
     inspector: str | None = Field(default=None, max_length=255)
     notes: str | None = None
+    # Increment 25: a new inspection always starts open ("closed" is refused).
     status: Literal["open", "closed"] = "open"
+
+
+class InspectionReopen(SQLModel):
+    """Increment 25: why a signed-off inspection is being reopened."""
+
+    reason: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Say why the inspection is being reopened")
+        return value
+
+
+class InspectionAmendmentPublic(SQLModel):
+    id: int
+    public_id: uuid.UUID
+    inspection_id: int
+    signed_off_by: str | None
+    signed_off_at: datetime | None
+    reason: str
+    reopened_by: str
+    reopened_at: datetime
+    signed_version: dict[str, Any]
+    digest: str
 
 
 class InspectionUpdate(SQLModel):
@@ -2227,6 +2331,29 @@ class ItpItemUpdate(SQLModel):
     # Increment 13.9: on a release line, the conditions of "Approved with
     # conditions" (sent with status "pass"; null or blank means plain Approved).
     conditions: str | None = Field(default=None, max_length=4000)
+
+
+class ItpItemCommentCreate(SQLModel):
+    """Increment 25: a dated comment on a line (the way to add to a signed one)."""
+
+    body: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def _body(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Write the comment first")
+        return value
+
+
+class ItpItemCommentPublic(SQLModel):
+    id: int
+    public_id: uuid.UUID
+    itp_item_id: int
+    body: str
+    author: str
+    created_at: datetime
 
 
 class ItpSignatureCreate(SQLModel):

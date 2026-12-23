@@ -32,11 +32,11 @@ from sqlmodel import col, select
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
-    ensure_inspection_open,
     get_authorized_finding,
     get_authorized_inspection,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.records import ensure_inspection_open
 from app.api.routes.ai import (
     claim_suggestion,
     finding_differs,
@@ -77,7 +77,7 @@ def create_finding(
     inspection = get_authorized_inspection(
         session, payload.inspection_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection)
+    ensure_inspection_open(inspection, session)
     suggestion = None
     if payload.ai_suggestion_id is not None:
         suggestion = claim_suggestion(
@@ -139,7 +139,7 @@ def update_finding(
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection)
+    ensure_inspection_open(inspection, session)
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(
@@ -159,7 +159,7 @@ def delete_finding(
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection)
+    ensure_inspection_open(inspection, session)
     session.delete(finding)  # pins referencing it go to finding_id = NULL
     session.commit()
 
@@ -190,7 +190,7 @@ def set_finding_status(
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection)
+    ensure_inspection_open(inspection, session)
     if payload.status == "resolved":
         _mark_resolved(finding, current_user_email=current_email(current_user))
     else:
@@ -213,7 +213,7 @@ def resolve_finding(
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection)
+    ensure_inspection_open(inspection, session)
     _mark_resolved(
         finding,
         current_user_email=current_email(current_user),

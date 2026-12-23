@@ -51,7 +51,6 @@ from sqlmodel import Session, col, func, select
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
-    ensure_inspection_open,
     get_authorized_finding,
     get_authorized_inspection,
     get_authorized_photo,
@@ -59,6 +58,7 @@ from app.api.authz import (
     require_project_member,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.records import ensure_inspection_open
 from app.core import ai as ai_core
 from app.core.ai import AiError, AiResult, ai, prepare_image
 from app.core.auth import AuthUser

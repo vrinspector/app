@@ -93,6 +93,11 @@ from app.api.itp_state import (
     load_itp_states,
     signature_public,
 )
+from app.api.records import (
+    ensure_notes_unlocked,
+    itp_records,
+    refuse_deletion,
+)
 from app.core.auth import AuthUser
 from app.core.config import settings
 from app.core.itp import DEFAULT_ROLES, TemplateError, parse_template_body
@@ -102,6 +107,9 @@ from app.core.review import save_review
 from app.core.signing import SELF_RELEASE, hold_release_problem, weather_stamp
 from app.models import (
     ItpItem,
+    ItpItemComment,
+    ItpItemCommentCreate,
+    ItpItemCommentPublic,
     ItpItemPublic,
     ItpItemRef,
     ItpItemRequiredRole,
@@ -710,6 +718,10 @@ def delete_project_itp(
     itp_id: int, session: SessionDep, current_user: CurrentUser
 ) -> None:
     itp = get_authorized_itp(session, itp_id, current_user, roles=WRITE_ROLES)
+    assert itp.id is not None
+    refuse_deletion(
+        "ITP", itp_records(session, itp.id), instead="It can be voided instead."
+    )
     session.delete(itp)
     try:
         session.commit()
@@ -845,6 +857,8 @@ def update_itp_item(
             itp.updated_at = datetime.now(UTC)
             session.add(itp)
     if "notes" in updates:
+        # Increment 25: a signed line's notes are locked (comments instead).
+        ensure_notes_unlocked(session, item, updates["notes"])
         item.notes = updates["notes"]
     if record_again or (item.status, item.measured_value, item.conditions) != before:
         # Decision A: whoever records a result cannot release its hold point.
@@ -857,6 +871,63 @@ def update_itp_item(
     session.commit()
     session.refresh(item)
     return item_public(load_itp_state(session, itp).item(item_id))
+
+
+# ── Line comments (increment 25) ────────────────────────────────────────────
+# A signed line's notes are locked; what is said about it afterwards is kept
+# here, dated and attributed, in order. Comments are only ever added.
+
+
+@router.get("/itps/{itp_id}/comments", response_model=list[ItpItemCommentPublic])
+def list_itp_comments(
+    itp_id: int, session: SessionDep, current_user: CurrentUser
+) -> Any:
+    """Every line comment of one ITP, oldest first (one request per screen)."""
+    itp = get_authorized_itp(session, itp_id, current_user)
+    return session.exec(
+        select(ItpItemComment)
+        .join(ItpItem, col(ItpItem.id) == col(ItpItemComment.itp_item_id))
+        .where(ItpItem.project_itp_id == itp.id)
+        .order_by(col(ItpItemComment.created_at), col(ItpItemComment.id))
+    ).all()
+
+
+@router.get("/itp-items/{item_id}/comments", response_model=list[ItpItemCommentPublic])
+def list_item_comments(
+    item_id: int, session: SessionDep, current_user: CurrentUser
+) -> Any:
+    item, _ = get_authorized_itp_item(session, item_id, current_user)
+    return session.exec(
+        select(ItpItemComment)
+        .where(ItpItemComment.itp_item_id == item.id)
+        .order_by(col(ItpItemComment.created_at), col(ItpItemComment.id))
+    ).all()
+
+
+@router.post(
+    "/itp-items/{item_id}/comments",
+    response_model=ItpItemCommentPublic,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_item_comment(
+    item_id: int,
+    payload: ItpItemCommentCreate,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> Any:
+    """Add a dated comment to a line, signed or not, open or complete."""
+    item, _ = get_authorized_itp_item(session, item_id, current_user, roles=WRITE_ROLES)
+    assert item.id is not None
+    comment = ItpItemComment(
+        itp_item_id=item.id,
+        body=payload.body,
+        author=current_email(current_user),
+        author_sub=current_user.sub,
+    )
+    session.add(comment)
+    session.commit()
+    session.refresh(comment)
+    return comment
 
 
 @router.post(

@@ -142,8 +142,9 @@ def test_report_html_reflects_the_record(
         json={"resolution_notes": "Bolt installed"},
         headers=h,
     )
-    client.patch(f"{V1}/inspections/{i['id']}/signoff", headers=h)
+    # Increment 25: photos go in before the sign-off (it locks them).
     gone = upload_photo(client, h, i["id"], filename="IMG_0009.jpg")
+    client.patch(f"{V1}/inspections/{i['id']}/signoff", headers=h)
     del fake_s3.objects[gone["s3_key"]]
 
     with Session(engine) as session:

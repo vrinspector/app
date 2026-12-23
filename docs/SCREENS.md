@@ -40,7 +40,7 @@ Request bodies match the legacy SPA's:
 | Create project | `{name, client, location, status}` — blanks sent as `null`; `created_by` is no longer sent because the API stamps the verified identity |
 | Create inspection | `{project_id, status: "open", title, inspection_type, inspector, notes}` |
 | Edit project / inspection | the same fields via `PUT` (the legacy SPA had no edit; the API routes exist since increment 04) |
-| Sign off / reopen | `PATCH …/signoff`, `PATCH …/reopen`, no body |
+| Sign off / reopen | `PATCH …/signoff` (no body), `PATCH …/reopen` (`{reason}` since increment 25) |
 
 Ids in the URL are parsed with `parseId`: anything that is not a positive
 integer renders `NotFoundState` without a request. A 404 from the API
@@ -1624,3 +1624,46 @@ demo walks.
      sent, but it cannot release a hold point: only the role's own signer can.
 136. **A change anywhere in the reviewed lines stops the whole signature**, even
      a line becoming ready. The signer reviews the updated page and signs once.
+
+
+## Increment 25 — Closed means closed (owner decision C)
+
+| Where | What |
+|---|---|
+| Inspection, signed off | The dark sign-off bar says findings, photos and their pins are locked. Take photo, Log finding, Pin on drawing and Edit are gone; **Delete inspection** is greyed with the reason |
+| Inspection, Reopen | Opens a dialog that asks **Reason for reopening** (required). The earlier sign-off and the signed version are kept |
+| Inspection, Sign-off history | Under the details, once it has been reopened: who signed and when, who reopened, when and why, and how many findings and photos the signed version held |
+| ITP line, signed | **Add note / Edit note** is gone; **Add comment** adds a dated, attributed comment under the line (comments are listed for every line that has them) |
+| Project actions | **Archive project**. **Delete project** on a project with signed records shows the server's reason ("This project holds 2 signed-off inspections and 5 ITP signatures …") with **Archive project** |
+| Project status | New value **Archived** (grey badge); set back to Active from Edit project |
+| Drawing / revision delete | Refused with the reason when it carries a pin of a signed-off finding or a signed line |
+| Offline | A queued change to a signed-off inspection or a signed line comes back refused with the reason and is kept in the sync panel, as before |
+| Help | New section **Signed records are kept** |
+
+Demo: sign-off, reopen with a reason, sign-off history, line comments, the
+locked note on signed lines, archive and the refused deletes all work on the
+sample data.
+
+Tests: `backend/tests/api/routes/test_closed_records.py` (every write route
+on a signed-off inspection, reopening and its history, parent deletions,
+signed lines, an offline replay), `backend/tests/test_closed_record_guards.py`
+(the database guards), the migration test, `src/test/closedRecords.test.tsx`
+and `src/lib/sync/upload.test.ts`.
+
+### Decisions for the owner (increment 25)
+
+137. **Photos lock at sign-off too.** The old app (and this one until now)
+     still took photos on a signed-off inspection; decision C locks them with
+     the findings. Reopen with a reason to add one.
+138. **A pin on a signed ITP line may still be moved on its sheet**, but not
+     removed, relinked or added to. What the signer reviewed names the sheet
+     and revision, not the exact spot; tell me if the spot should lock too.
+139. **Comments can be added to any line, signed or not**, by inspectors and
+     owners; the screens offer them on signed lines, where the note is
+     locked. They cannot be edited or removed.
+140. **Archived projects still accept work.** Archiving is a label that keeps
+     the project out of the way; it does not lock anything. Say if archived
+     projects should become read-only.
+141. **Reopening clears the sign-off on the inspection itself** (it is open
+     again) and moves it to the history. Reports printed after reopening show
+     it as open until it is signed off again.

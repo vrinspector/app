@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
 import {
+  Archive,
   ClipboardList,
   MoreHorizontal,
   Pencil,
@@ -50,7 +51,7 @@ import {
   projectQuery,
 } from "@/lib/queries"
 import { INSPECTION_TYPE_OPTIONS, optionLabel } from "@/lib/vocab"
-import { extractErrorMessage } from "@/utils"
+import { errorStatus, extractErrorMessage } from "@/utils"
 
 export const Route = createFileRoute("/_layout/projects/$projectId/")({
   component: ProjectScreen,
@@ -113,6 +114,9 @@ function ProjectBody({ project }: { project: ProjectPublic }) {
 
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  // Increment 25: a project holding signed records is archived, not deleted.
+  // The refusal's reason is shown with the offer to archive instead.
+  const [archiving, setArchiving] = useState<string | null>(null)
   const [creatingInspection, setCreatingInspection] = useState(false)
 
   const deleteMutation = useMutation({
@@ -126,6 +130,30 @@ function ProjectBody({ project }: { project: ProjectPublic }) {
     },
     onError: (error: Error) => {
       setDeleting(false)
+      if (errorStatus(error) === 409) {
+        setArchiving(extractErrorMessage(error))
+      } else {
+        showErrorToast(extractErrorMessage(error))
+      }
+    },
+  })
+
+  const archiveMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await ProjectsService.updateProject({
+          path: { project_id: project.id },
+          body: { status: "archived" },
+        })
+      ).data as ProjectPublic,
+    onSuccess: (saved) => {
+      setArchiving(null)
+      showSuccessToast("Project archived")
+      queryClient.setQueryData(projectKeys.detail(saved.id), saved)
+      queryClient.invalidateQueries({ queryKey: projectKeys.all })
+    },
+    onError: (error: Error) => {
+      setArchiving(null)
       showErrorToast(extractErrorMessage(error))
     },
   })
@@ -171,6 +199,15 @@ function ProjectBody({ project }: { project: ProjectPublic }) {
                     <Pencil />
                     Edit project
                   </DropdownMenuItem>
+                  {project.status === "archived" ? null : (
+                    <DropdownMenuItem
+                      onSelect={() => setArchiving("")}
+                      data-testid="archive-project"
+                    >
+                      <Archive />
+                      Archive project
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
@@ -253,13 +290,36 @@ function ProjectBody({ project }: { project: ProjectPublic }) {
           <>
             <strong>{project.name}</strong> and all of its inspections,
             findings, photos and drawings will be removed for every member. This
-            cannot be undone.
+            cannot be undone. A project with signed-off inspections or ITP
+            signatures is kept on record and can only be archived.
           </>
         }
         confirmLabel="Delete project"
         variant="destructive"
         pending={deleteMutation.isPending}
         onConfirm={() => deleteMutation.mutate()}
+      />
+      <ConfirmDialog
+        open={archiving !== null}
+        onOpenChange={(open) => (open ? null : setArchiving(null))}
+        title={
+          archiving ? "This project cannot be deleted" : "Archive this project?"
+        }
+        description={
+          <>
+            {archiving ? (
+              <span className="mb-2 block" data-testid="archive-reason">
+                {archiving}
+              </span>
+            ) : null}
+            Archiving keeps <strong>{project.name}</strong> and everything in it
+            on record and marks it Archived for every member. You can set it
+            back to Active later from Edit project.
+          </>
+        }
+        confirmLabel="Archive project"
+        pending={archiveMutation.isPending}
+        onConfirm={() => archiveMutation.mutate()}
       />
     </>
   )

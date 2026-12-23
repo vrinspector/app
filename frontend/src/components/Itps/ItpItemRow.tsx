@@ -17,6 +17,7 @@ import {
   type ProjectItpPublic,
 } from "@/client"
 import { StatusBadge } from "@/components/Common/StatusBadge"
+import { ItpLineComments } from "@/components/Itps/ItpLineComments"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -464,6 +465,12 @@ export function ItpItemRow({
 
         <LinePhotos item={item} canAdd={canRecord} onChanged={refresh} />
 
+        <ItpLineComments
+          itpId={itp.id}
+          itemId={item.id}
+          canComment={signed && who.canWrite}
+        />
+
         {item.required_roles.length ? (
           <ul
             className="flex flex-col gap-1.5 text-sm"
@@ -584,7 +591,7 @@ export function ItpItemRow({
                 requirement={item.requirement}
               />
             ) : null}
-            {editable && who.canWrite && !blocked ? (
+            {editable && who.canWrite && !blocked && !signed ? (
               <Button
                 size="sm"
                 variant="ghost"

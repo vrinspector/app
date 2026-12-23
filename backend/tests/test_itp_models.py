@@ -268,12 +268,12 @@ def test_a_pack_signature_also_protects_the_itp(db: Session) -> None:
 def test_deleting_the_whole_project_still_cascades(
     db: Session, through_orm: bool
 ) -> None:
+    """A project with ITP data but nothing signed still goes in one delete."""
     project = _project(db)
     area = _area(db, project)
     itp = _itp(db, project, area)
     item = _item(db, itp)
     role = _role(db, project)
-    signature = _signature(db, itp, item, role)
     token = _token(db, role, project_itp_id=itp.id)
 
     if through_orm:  # what DELETE /projects/{id} does
@@ -287,10 +287,19 @@ def test_deleting_the_whole_project_still_cascades(
         (ProjectItp, itp.id),
         (ItpItem, item.id),
         (SignoffRole, role.id),
-        (ItpSignature, signature.id),
         (ExternalSignToken, token.id),
     ):
         assert _gone(db, table, row_id), table
+
+
+def test_a_project_with_signatures_is_never_deleted(db: Session) -> None:
+    """Increment 25 (decision C, replaces decision 38): signatures stay, so
+    the project that holds them cannot be deleted, not even in SQL."""
+    project = _project(db)
+    itp = _itp(db, project, _area(db, project))
+    signature = _signature(db, itp, _item(db, itp), _role(db, project))
+    _delete_refused(db, project, Project, "holds signed records")
+    assert not _gone(db, ItpSignature, signature.id)
 
 
 def test_pin_links_to_an_item_and_detaches_when_it_goes(db: Session) -> None:

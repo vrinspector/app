@@ -165,7 +165,11 @@ def test_signoff_locks_findings_and_reopen_unlocks(
         == 200
     )
 
-    r = client.patch(f"{V1}/inspections/{i['id']}/reopen", headers=h)
+    r = client.patch(
+        f"{V1}/inspections/{i['id']}/reopen",
+        json={"reason": "Bolt torque recorded on the wrong line"},
+        headers=h,
+    )
     assert r.status_code == 200
     reopened = r.json()
     assert reopened["inspection_status"] == "open"

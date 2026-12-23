@@ -41,6 +41,7 @@ from app.api.authz import (
     require_project_member,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.records import project_records, refuse_deletion
 from app.core import email as email_service
 from app.models import (
     EmailSendLog,
@@ -139,9 +140,22 @@ def delete_project(
 ) -> None:
     """Delete a project and, via FK cascades, its members, inspections,
     findings, photos, drawings and pins. S3 objects are left for the storage
-    lifecycle policy (the legacy app did the same for photos)."""
+    lifecycle policy (the legacy app did the same for photos).
+
+    Increment 25 (decision C, replaces decision 38 for these projects): a
+    project holding signed-off inspections, sign-off history or ITP
+    signatures is never deleted (409); set its status to ``archived``."""
     project = get_authorized_project(
         session, project_id, current_user, roles=MANAGE_ROLES
+    )
+    # Hold the project row so nothing is signed while it is being removed.
+    session.exec(
+        select(Project.id).where(Project.id == project_id).with_for_update()
+    ).one()
+    refuse_deletion(
+        "project",
+        project_records(session, project_id),
+        instead="Archive it instead.",
     )
     session.delete(project)
     session.commit()

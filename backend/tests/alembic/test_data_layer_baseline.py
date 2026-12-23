@@ -26,7 +26,9 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "f8c3a6d1b725"
+HEAD_REVISION = "a4c9e2f7d318"
+# The signature-review revision (increment 24), just below head.
+REVIEW_REVISION = "f8c3a6d1b725"
 # The verified-photo revision (increment 23), just below head.
 PHOTO_REVISION = "d7f2b9c4e183"
 # The one-membership revision (increment 22), just below head.
@@ -998,7 +1000,9 @@ def test_one_membership_per_account_migration(legacy_db: str) -> None:
                 "UPDATE project_members SET user_sub = 'auth0|one' WHERE id = 1"
             )
             with pytest.raises(IntegrityError):
-                conn.exec_driver_sql("UPDATE project_members SET user_sub = 'auth0|one'")
+                conn.exec_driver_sql(
+                    "UPDATE project_members SET user_sub = 'auth0|one'"
+                )
     finally:
         engine.dispose()
     assert run_alembic(legacy_db, "downgrade", PUBLICATION_REVISION).returncode == 0
@@ -1083,5 +1087,76 @@ def test_signature_review_migration_is_additive_and_guarded(legacy_db: str) -> N
         == 0
     )
     assert "result_recorded_by" not in _columns(legacy_db, "itp_items")
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+
+
+def test_closed_records_migration_is_additive_and_guarded(legacy_db: str) -> None:
+    """Increment 25: two append-only tables and delete guards; no row changes."""
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+    for table in ("inspection_amendments", "itp_item_comments"):
+        assert _scalar(legacy_db, f"SELECT count(*) FROM {table}") == 0
+    guards = _scalar(
+        legacy_db,
+        "SELECT count(*) FROM pg_trigger WHERE tgname IN ("
+        "'vri_guard_project_delete', 'vri_guard_inspection_delete', "
+        "'vri_guard_finding_delete', 'vri_guard_photo_delete', "
+        "'vri_guard_drawing_delete', 'vri_guard_pin_delete', "
+        "'vri_guard_amendment_delete', 'vri_guard_comment_delete', "
+        "'vri_guard_amendment_update', 'vri_guard_comment_update')",
+    )
+    assert guards == 10
+
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            # The seeded legacy inspection is open: its finding still deletes.
+            # Signed off, the inspection, its finding, photo, pin, drawing
+            # and project are guarded.
+            conn.exec_driver_sql(
+                "UPDATE inspections SET inspection_status = 'closed' WHERE id = 1"
+            )
+            for sql in (
+                "DELETE FROM findings WHERE id = 1",
+                "DELETE FROM photos WHERE inspection_id = 1",
+                "DELETE FROM inspection_pins WHERE finding_id = 1",
+                "DELETE FROM drawings WHERE id = 1",
+                "DELETE FROM inspections WHERE id = 1",
+                "DELETE FROM projects WHERE id = 1",
+            ):
+                with pytest.raises(IntegrityError):
+                    conn.exec_driver_sql(sql)
+            with pytest.raises(IntegrityError, match="ck_inspection_amendments_reason"):
+                conn.exec_driver_sql(
+                    "INSERT INTO inspection_amendments (inspection_id, reason, "
+                    "reopened_by, signed_version, digest) "
+                    "VALUES (1, '  ', 'a@example.com', '{}', repeat('a', 64))"
+                )
+            conn.exec_driver_sql(
+                "INSERT INTO inspection_amendments (inspection_id, reason, "
+                "reopened_by, signed_version, digest) "
+                "VALUES (1, 'Correction', 'a@example.com', '{}', repeat('a', 64))"
+            )
+            result = run_alembic(legacy_db, "downgrade", REVIEW_REVISION)
+            assert result.returncode != 0
+            assert "Refusing to downgrade a4c9e2f7d318" in (
+                result.stderr + result.stdout
+            )
+            conn.exec_driver_sql("TRUNCATE inspection_amendments")
+            conn.exec_driver_sql(
+                "UPDATE inspections SET inspection_status = 'open' WHERE id = 1"
+            )
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", REVIEW_REVISION).returncode == 0
+    assert (
+        _scalar(
+            legacy_db,
+            "SELECT count(*) FROM pg_proc WHERE proname IN "
+            "('vri_guard_project_delete', 'vri_guard_amendment_update')",
+        )
+        == 0
+    )
     assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
     assert _material_diffs(legacy_db) == []

@@ -76,7 +76,6 @@ from sqlmodel import Session, col, select
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
-    ensure_inspection_open,
     get_authorized_inspection,
     get_authorized_itp_item,
     get_authorized_photo,
@@ -84,6 +83,7 @@ from app.api.authz import (
 )
 from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import evidence_met, load_itp_state
+from app.api.records import ensure_inspection_open
 from app.api.routes.ai import claim_suggestion, mark_confirmed, tags_differ
 from app.core.auth import AuthUser
 from app.core.evidence import (
@@ -98,6 +98,7 @@ from app.core.evidence import (
 from app.core.storage import PHOTO_EXTENSIONS, StorageUnavailable, storage
 from app.models import (
     Finding,
+    Inspection,
     ItpItem,
     Photo,
     PhotoCreate,
@@ -215,9 +216,11 @@ def presign_photo_upload(
         prefix = storage.itp_photo_prefix(payload.itp_item_id)
     else:
         assert payload.inspection_id is not None
-        get_authorized_inspection(
+        inspection = get_authorized_inspection(
             session, payload.inspection_id, current_user, roles=WRITE_ROLES
         )
+        # Increment 25: a signed-off inspection takes no more photos.
+        ensure_inspection_open(inspection, session)
         prefix = storage.photo_prefix(payload.inspection_id)
     ext = storage.safe_extension(payload.filename, PHOTO_EXTENSIONS)
     key = f"{prefix}{uuid.uuid4().hex}{ext}"
@@ -231,6 +234,7 @@ def register_photo(
     payload: PhotoCreate, session: SessionDep, current_user: CurrentUser
 ) -> Any:
     _one_parent(payload.inspection_id, payload.itp_item_id)
+    inspection: Inspection | None = None
     if payload.itp_item_id is not None:
         _authorized_line(session, payload.itp_item_id, current_user, write=True)
         if payload.finding_id is not None:
@@ -240,7 +244,7 @@ def register_photo(
         prefix = storage.itp_photo_prefix(payload.itp_item_id)
     else:
         assert payload.inspection_id is not None
-        get_authorized_inspection(
+        inspection = get_authorized_inspection(
             session, payload.inspection_id, current_user, roles=WRITE_ROLES
         )
         prefix = storage.photo_prefix(payload.inspection_id)
@@ -266,6 +270,10 @@ def register_photo(
     known = _already_registered(session, payload, current_user)
     if known is not None:
         return _public(known)
+    if inspection is not None:
+        # Increment 25: a signed-off inspection takes no more photos (a retry
+        # of one registered before the sign-off still gets its answer above).
+        ensure_inspection_open(inspection, session)
     try:
         image = read_upload(payload.s3_key)
         known = _already_registered(session, payload, current_user, image.sha256)
@@ -365,6 +373,12 @@ def verify_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) 
 @router.delete("/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_photo(photo_id: int, session: SessionDep, current_user: CurrentUser) -> None:
     photo = get_authorized_photo(session, photo_id, current_user, roles=WRITE_ROLES)
+    if photo.inspection_id is not None:
+        # Increment 25: a signed-off inspection's photos stay.
+        inspection = get_authorized_inspection(
+            session, photo.inspection_id, current_user, roles=WRITE_ROLES
+        )
+        ensure_inspection_open(inspection, session)
     if photo.itp_item_id is not None:
         item, _ = _authorized_line(session, photo.itp_item_id, current_user, write=True)
         if item.status == "pass" and (item.photo_required or item.photo_set):
@@ -406,7 +420,7 @@ def file_photo(
     inspection = get_authorized_inspection(
         session, photo.inspection_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection)
+    ensure_inspection_open(inspection, session)
     tags: list[str] = list(dict.fromkeys(payload.defect_tags))
     values = {
         "category": payload.category,

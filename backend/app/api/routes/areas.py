@@ -34,6 +34,7 @@ from app.api.authz import (
 )
 from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import load_itp_states, states_by_area
+from app.api.records import area_records, refuse_deletion
 from app.models import (
     AreaBulkCreate,
     AreaCreate,
@@ -253,6 +254,13 @@ def update_area(
 @router.delete("/areas/{area_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_area(area_id: int, session: SessionDep, current_user: CurrentUser) -> None:
     area = get_authorized_area(session, area_id, current_user, roles=WRITE_ROLES)
+    assert area.id is not None
+    # Increment 25: the same refusal before the database guard has to step in.
+    refuse_deletion(
+        "area",
+        area_records(session, area.id),
+        instead="Its ITPs and their signatures stay on record.",
+    )
     session.delete(area)
     try:
         session.commit()
