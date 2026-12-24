@@ -9,8 +9,14 @@ Legacy contract (deployed SPA, July 2026):
     DELETE /inspections/{id}            → 204
     PATCH /inspections/{id}/signoff     → inspection (``inspection_status`` = closed)
     PATCH /inspections/{id}/reopen      → inspection (``inspection_status`` = open)
+    GET   /inspections/{id}/amendments  → its sign-off history (increment 25)
 
-Sign-off locks the inspection's findings (see ``authz.ensure_inspection_open``).
+Increment 25 (owner decision C, ``app/api/records.py``): a signed-off
+inspection refuses edits, deletion and a second sign-off, and so do its
+findings, photos and their pins. New inspections always start open. Reopening
+takes ``{"reason": "..."}`` and keeps the earlier sign-off and the signed
+version in the amendment history; an inspection with history, like a
+signed-off one, cannot be deleted.
 """
 
 from datetime import UTC, datetime
@@ -26,10 +32,21 @@ from app.api.authz import (
     require_project_member,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.records import (
+    conflict,
+    ensure_inspection_open,
+    inspection_records,
+    lock_inspection,
+    record_reopening,
+    refuse_deletion,
+)
 from app.models import (
     Inspection,
+    InspectionAmendment,
+    InspectionAmendmentPublic,
     InspectionCreate,
     InspectionPublic,
+    InspectionReopen,
     InspectionUpdate,
 )
 
@@ -60,6 +77,12 @@ def create_inspection(
     payload: InspectionCreate, session: SessionDep, current_user: CurrentUser
 ) -> Any:
     require_project_member(session, payload.project_id, current_user, roles=WRITE_ROLES)
+    if payload.status != "open":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="A new inspection always starts open; sign it off once its "
+            "findings are recorded",
+        )
     inspection = Inspection(
         project_id=payload.project_id,
         title=payload.title,
@@ -96,6 +119,7 @@ def update_inspection(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to update"
         )
+    ensure_inspection_open(inspection, session)
     inspection.sqlmodel_update(updates)
     session.add(inspection)
     session.commit()
@@ -110,6 +134,13 @@ def delete_inspection(
     inspection = get_authorized_inspection(
         session, inspection_id, current_user, roles=WRITE_ROLES
     )
+    lock_inspection(session, inspection)
+    assert inspection.id is not None
+    refuse_deletion(
+        "inspection",
+        inspection_records(session, [inspection.id]),
+        instead="Its findings and photos stay on record.",
+    )
     session.delete(inspection)
     session.commit()
 
@@ -118,9 +149,12 @@ def delete_inspection(
 def signoff_inspection(
     inspection_id: int, session: SessionDep, current_user: CurrentUser
 ) -> Any:
-    """Block 8B: close the inspection and lock its findings."""
+    """Block 8B: close the inspection and lock it (increment 25: once)."""
     inspection = get_authorized_inspection(
         session, inspection_id, current_user, roles=WRITE_ROLES
+    )
+    ensure_inspection_open(
+        inspection, session, detail="This inspection is already signed off"
     )
     inspection.inspection_status = "closed"
     inspection.status = "closed"
@@ -134,10 +168,24 @@ def signoff_inspection(
 
 @router.patch("/{inspection_id}/reopen", response_model=InspectionPublic)
 def reopen_inspection(
-    inspection_id: int, session: SessionDep, current_user: CurrentUser
+    inspection_id: int,
+    payload: InspectionReopen,
+    session: SessionDep,
+    current_user: CurrentUser,
 ) -> Any:
+    """Increment 25: reopen with a reason; the signed version is kept."""
     inspection = get_authorized_inspection(
         session, inspection_id, current_user, roles=WRITE_ROLES
+    )
+    lock_inspection(session, inspection)
+    if inspection.inspection_status != "closed":
+        raise conflict("This inspection is not signed off")
+    record_reopening(
+        session,
+        inspection,
+        reason=payload.reason,
+        reopened_by=current_email(current_user),
+        reopened_by_sub=current_user.sub,
     )
     inspection.inspection_status = "open"
     inspection.status = "open"
@@ -147,3 +195,18 @@ def reopen_inspection(
     session.commit()
     session.refresh(inspection)
     return _public(inspection)
+
+
+@router.get(
+    "/{inspection_id}/amendments", response_model=list[InspectionAmendmentPublic]
+)
+def list_amendments(
+    inspection_id: int, session: SessionDep, current_user: CurrentUser
+) -> Any:
+    """Every reopening, oldest first: who signed, when, who reopened and why."""
+    inspection = get_authorized_inspection(session, inspection_id, current_user)
+    return session.exec(
+        select(InspectionAmendment)
+        .where(InspectionAmendment.inspection_id == inspection.id)
+        .order_by(col(InspectionAmendment.reopened_at), col(InspectionAmendment.id))
+    ).all()

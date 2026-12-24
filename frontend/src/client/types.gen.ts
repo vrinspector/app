@@ -1090,6 +1090,54 @@ export type ImportSection = {
 };
 
 /**
+ * InspectionAmendmentPublic
+ */
+export type InspectionAmendmentPublic = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Public Id
+     */
+    public_id: string;
+    /**
+     * Inspection Id
+     */
+    inspection_id: number;
+    /**
+     * Signed Off By
+     */
+    signed_off_by: string | null;
+    /**
+     * Signed Off At
+     */
+    signed_off_at: string | null;
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Reopened By
+     */
+    reopened_by: string;
+    /**
+     * Reopened At
+     */
+    reopened_at: string;
+    /**
+     * Signed Version
+     */
+    signed_version: {
+        [key: string]: unknown;
+    };
+    /**
+     * Digest
+     */
+    digest: string;
+};
+
+/**
  * InspectionCreate
  */
 export type InspectionCreate = {
@@ -1182,6 +1230,18 @@ export type InspectionPublic = {
 };
 
 /**
+ * InspectionReopen
+ *
+ * Increment 25: why a signed-off inspection is being reopened.
+ */
+export type InspectionReopen = {
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
  * InspectionUpdate
  */
 export type InspectionUpdate = {
@@ -1246,6 +1306,48 @@ export type ItpImportSave = {
      */
     description?: string | null;
     draft: ItpImportDraft;
+};
+
+/**
+ * ItpItemCommentCreate
+ *
+ * Increment 25: a dated comment on a line (the way to add to a signed one).
+ */
+export type ItpItemCommentCreate = {
+    /**
+     * Body
+     */
+    body: string;
+};
+
+/**
+ * ItpItemCommentPublic
+ */
+export type ItpItemCommentPublic = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Public Id
+     */
+    public_id: string;
+    /**
+     * Itp Item Id
+     */
+    itp_item_id: number;
+    /**
+     * Body
+     */
+    body: string;
+    /**
+     * Author
+     */
+    author: string;
+    /**
+     * Created At
+     */
+    created_at: string;
 };
 
 /**
@@ -2287,7 +2389,7 @@ export type ProjectCreate = {
     /**
      * Status
      */
-    status?: 'active' | 'on_hold' | 'complete';
+    status?: 'active' | 'on_hold' | 'complete' | 'archived';
     /**
      * Created By
      */
@@ -2605,7 +2707,7 @@ export type ProjectUpdate = {
     /**
      * Status
      */
-    status?: 'active' | 'on_hold' | 'complete' | null;
+    status?: 'active' | 'on_hold' | 'complete' | 'archived' | null;
     /**
      * Code
      */
@@ -4056,7 +4158,7 @@ export type inspectionsSignoffInspectionResponses = {
 export type inspectionsSignoffInspectionResponse = inspectionsSignoffInspectionResponses[keyof inspectionsSignoffInspectionResponses];
 
 export type inspectionsReopenInspectionData = {
-    body?: never;
+    body: InspectionReopen;
     path: {
         /**
          * Inspection Id
@@ -4084,6 +4186,38 @@ export type inspectionsReopenInspectionResponses = {
 };
 
 export type inspectionsReopenInspectionResponse = inspectionsReopenInspectionResponses[keyof inspectionsReopenInspectionResponses];
+
+export type inspectionsListAmendmentsData = {
+    body?: never;
+    path: {
+        /**
+         * Inspection Id
+         */
+        inspection_id: number;
+    };
+    query?: never;
+    url: '/api/v1/inspections/{inspection_id}/amendments';
+};
+
+export type inspectionsListAmendmentsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type inspectionsListAmendmentsError = inspectionsListAmendmentsErrors[keyof inspectionsListAmendmentsErrors];
+
+export type inspectionsListAmendmentsResponses = {
+    /**
+     * Response Inspections-List Amendments
+     *
+     * Successful Response
+     */
+    200: Array<InspectionAmendmentPublic>;
+};
+
+export type inspectionsListAmendmentsResponse = inspectionsListAmendmentsResponses[keyof inspectionsListAmendmentsResponses];
 
 export type findingsListFindingsData = {
     body?: never;
@@ -5653,6 +5787,100 @@ export type itpsUpdateItpItemResponses = {
 };
 
 export type itpsUpdateItpItemResponse = itpsUpdateItpItemResponses[keyof itpsUpdateItpItemResponses];
+
+export type itpsListItpCommentsData = {
+    body?: never;
+    path: {
+        /**
+         * Itp Id
+         */
+        itp_id: number;
+    };
+    query?: never;
+    url: '/api/v1/itps/{itp_id}/comments';
+};
+
+export type itpsListItpCommentsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type itpsListItpCommentsError = itpsListItpCommentsErrors[keyof itpsListItpCommentsErrors];
+
+export type itpsListItpCommentsResponses = {
+    /**
+     * Response Itps-List Itp Comments
+     *
+     * Successful Response
+     */
+    200: Array<ItpItemCommentPublic>;
+};
+
+export type itpsListItpCommentsResponse = itpsListItpCommentsResponses[keyof itpsListItpCommentsResponses];
+
+export type itpsListItemCommentsData = {
+    body?: never;
+    path: {
+        /**
+         * Item Id
+         */
+        item_id: number;
+    };
+    query?: never;
+    url: '/api/v1/itp-items/{item_id}/comments';
+};
+
+export type itpsListItemCommentsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type itpsListItemCommentsError = itpsListItemCommentsErrors[keyof itpsListItemCommentsErrors];
+
+export type itpsListItemCommentsResponses = {
+    /**
+     * Response Itps-List Item Comments
+     *
+     * Successful Response
+     */
+    200: Array<ItpItemCommentPublic>;
+};
+
+export type itpsListItemCommentsResponse = itpsListItemCommentsResponses[keyof itpsListItemCommentsResponses];
+
+export type itpsAddItemCommentData = {
+    body: ItpItemCommentCreate;
+    path: {
+        /**
+         * Item Id
+         */
+        item_id: number;
+    };
+    query?: never;
+    url: '/api/v1/itp-items/{item_id}/comments';
+};
+
+export type itpsAddItemCommentErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type itpsAddItemCommentError = itpsAddItemCommentErrors[keyof itpsAddItemCommentErrors];
+
+export type itpsAddItemCommentResponses = {
+    /**
+     * Successful Response
+     */
+    201: ItpItemCommentPublic;
+};
+
+export type itpsAddItemCommentResponse = itpsAddItemCommentResponses[keyof itpsAddItemCommentResponses];
 
 export type itpsSignItpItemData = {
     body: ItpSignatureCreate;

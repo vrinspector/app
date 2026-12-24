@@ -18,6 +18,7 @@ import type {
   DrawingPublic,
   EmailLogPublic,
   FindingPublic,
+  InspectionAmendmentPublic,
   InspectionPublic,
   MemberPublic,
   PhotoPublic,
@@ -102,6 +103,40 @@ function deleteInspection(id: number) {
     }
   }
   remove(db.inspections, (i) => i.id !== id)
+}
+
+// Increment 25 (owner decision C): closed means closed, as the API's
+// `app/api/records.py`. Reopenings are kept with the signed version.
+const amendments: InspectionAmendmentPublic[] = []
+const SIGNED_OFF =
+  "This inspection is signed off. Reopen it with a reason before changing it"
+
+function ensureOpen(inspectionId: number | null | undefined) {
+  const inspection = db.inspections.find((i) => i.id === inspectionId)
+  if (inspection?.inspection_status === "closed") {
+    throw new HttpError(409, SIGNED_OFF)
+  }
+}
+
+function findingInspection(findingId: number | null | undefined) {
+  return db.findings.find((f) => f.id === findingId)?.inspection_id
+}
+
+function ensurePinOpen(findingId: number | null | undefined) {
+  const inspectionId = findingInspection(findingId)
+  if (
+    db.inspections.find((i) => i.id === inspectionId)?.inspection_status ===
+    "closed"
+  ) {
+    throw new HttpError(
+      409,
+      "This pin marks a finding of a signed-off inspection. Reopen the inspection with a reason before changing it",
+    )
+  }
+}
+
+function plural(count: number, one: string, many: string) {
+  return `${count} ${count === 1 ? one : many}`
 }
 
 function dashboard(): DashboardPublic {
@@ -251,6 +286,31 @@ on("PUT|PATCH", "/projects/{project_id}", ({ params, body }) => {
 on("DELETE", "/projects/{project_id}", ({ params }) => {
   const id = num(params[0])
   find(db.projects, id, "Project")
+  const mine = db.inspections.filter((i) => i.project_id === id)
+  const signedOff = mine.filter((i) => i.inspection_status === "closed").length
+  const amended = mine.filter((i) =>
+    amendments.some((a) => a.inspection_id === i.id),
+  ).length
+  const signatures = itpRoutes.projectSignatureCount(id)
+  const parts = [
+    signedOff
+      ? plural(signedOff, "signed-off inspection", "signed-off inspections")
+      : "",
+    amended
+      ? plural(
+          amended,
+          "inspection with sign-off history",
+          "inspections with sign-off history",
+        )
+      : "",
+    signatures ? plural(signatures, "ITP signature", "ITP signatures") : "",
+  ].filter(Boolean)
+  if (parts.length) {
+    throw new HttpError(
+      409,
+      `This project holds ${parts.join(", ")}, and signed records are never deleted. Archive it instead.`,
+    )
+  }
   for (const i of db.inspections.filter((x) => x.project_id === id)) {
     deleteInspection(i.id)
   }
@@ -382,17 +442,32 @@ on("GET", "/inspections/{inspection_id}", ({ params }) =>
 )
 on("PUT|PATCH", "/inspections/{inspection_id}", ({ params, body }) => {
   const inspection = find(db.inspections, num(params[0]), "Inspection")
+  ensureOpen(inspection.id)
   Object.assign(inspection, body, { updated_at: stamp() })
   if (body.inspection_type) inspection.type = String(body.inspection_type)
   return inspection
 })
 on("DELETE", "/inspections/{inspection_id}", ({ params }) => {
-  find(db.inspections, num(params[0]), "Inspection")
+  const inspection = find(db.inspections, num(params[0]), "Inspection")
+  const history = amendments.some((a) => a.inspection_id === inspection.id)
+  if (inspection.inspection_status === "closed" || history) {
+    throw new HttpError(
+      409,
+      `This inspection holds ${
+        inspection.inspection_status === "closed"
+          ? "1 signed-off inspection"
+          : "1 inspection with sign-off history"
+      }, and signed records are never deleted. Its findings and photos stay on record.`,
+    )
+  }
   deleteInspection(num(params[0]))
   return null
 })
 on("PATCH|POST|PUT", "/inspections/{inspection_id}/signoff", ({ params }) => {
   const inspection = find(db.inspections, num(params[0]), "Inspection")
+  if (inspection.inspection_status === "closed") {
+    throw new HttpError(409, "This inspection is already signed off")
+  }
   Object.assign(inspection, {
     inspection_status: "closed",
     signed_off_by: me,
@@ -401,16 +476,50 @@ on("PATCH|POST|PUT", "/inspections/{inspection_id}/signoff", ({ params }) => {
   })
   return inspection
 })
-on("PATCH|POST|PUT", "/inspections/{inspection_id}/reopen", ({ params }) => {
+on("GET", "/inspections/{inspection_id}/amendments", ({ params }) => {
   const inspection = find(db.inspections, num(params[0]), "Inspection")
-  Object.assign(inspection, {
-    inspection_status: "open",
-    signed_off_by: null,
-    signed_off_at: null,
-    updated_at: stamp(),
-  })
-  return inspection
+  return amendments.filter((a) => a.inspection_id === inspection.id)
 })
+on(
+  "PATCH|POST|PUT",
+  "/inspections/{inspection_id}/reopen",
+  ({ params, body }) => {
+    const inspection = find(db.inspections, num(params[0]), "Inspection")
+    const reason = String(body.reason ?? "").trim()
+    if (!reason)
+      throw new HttpError(422, "Say why the inspection is being reopened")
+    if (inspection.inspection_status !== "closed") {
+      throw new HttpError(409, "This inspection is not signed off")
+    }
+    const findings = db.findings.filter(
+      (f) => f.inspection_id === inspection.id,
+    )
+    const photos = db.photos.filter((p) => p.inspection_id === inspection.id)
+    amendments.push({
+      id: nextId(amendments),
+      public_id: nextPublicId(),
+      inspection_id: inspection.id,
+      signed_off_by: inspection.signed_off_by,
+      signed_off_at: inspection.signed_off_at,
+      reason,
+      reopened_by: me,
+      reopened_at: stamp(),
+      signed_version: {
+        inspection: { ...inspection },
+        findings: findings.map((f) => ({ ...f })),
+        photos: photos.map((p) => ({ id: p.id, sha256: p.sha256 })),
+      },
+      digest: "0".repeat(64),
+    })
+    Object.assign(inspection, {
+      inspection_status: "open",
+      signed_off_by: null,
+      signed_off_at: null,
+      updated_at: stamp(),
+    })
+    return inspection
+  },
+)
 
 // --- Findings --------------------------------------------------------------
 on("GET", "/findings", ({ query }) => {
@@ -423,6 +532,7 @@ on("GET", "/findings", ({ query }) => {
 on("POST", "/findings", ({ body }) => {
   const inspectionId = Number(body.inspection_id)
   find(db.inspections, inspectionId, "Inspection")
+  ensureOpen(inspectionId)
   const suggestionId =
     body.ai_suggestion_id !== undefined && body.ai_suggestion_id !== null
       ? Number(body.ai_suggestion_id)
@@ -460,12 +570,13 @@ on("GET", "/findings/{finding_id}", ({ params }) =>
 )
 on("PUT|PATCH", "/findings/{finding_id}", ({ params, body }) => {
   const f = find(db.findings, num(params[0]), "Finding")
+  ensureOpen(f.inspection_id)
   Object.assign(f, body, { updated_at: stamp() })
   return f
 })
 on("DELETE", "/findings/{finding_id}", ({ params }) => {
   const id = num(params[0])
-  find(db.findings, id, "Finding")
+  ensureOpen(find(db.findings, id, "Finding").inspection_id)
   remove(db.findings, (f) => f.id !== id)
   for (const pin of db.pins) if (pin.finding_id === id) pin.finding_id = null
   for (const photo of db.photos) {
@@ -475,6 +586,7 @@ on("DELETE", "/findings/{finding_id}", ({ params }) => {
 })
 on("PATCH|POST|PUT", "/findings/{finding_id}/status", ({ params, body }) => {
   const f = find(db.findings, num(params[0]), "Finding")
+  ensureOpen(f.inspection_id)
   const status = String(body.status ?? "open")
   Object.assign(f, { status, updated_at: stamp() })
   if (status !== "resolved") {
@@ -488,6 +600,7 @@ on("PATCH|POST|PUT", "/findings/{finding_id}/status", ({ params, body }) => {
 })
 on("PATCH|POST|PUT", "/findings/{finding_id}/resolve", ({ params, body }) => {
   const f = find(db.findings, num(params[0]), "Finding")
+  ensureOpen(f.inspection_id)
   Object.assign(f, {
     status: "resolved",
     resolved_by: me,
@@ -545,6 +658,7 @@ on("POST", "/photos/presign", ({ body }) => {
   }
   const inspectionId = Number(body.inspection_id)
   find(db.inspections, inspectionId, "Inspection")
+  ensureOpen(inspectionId)
   const name = String(body.filename ?? "photo.jpg").replace(/[^\w.-]/g, "_")
   const key = `photos/inspections/${inspectionId}/${Date.now()}-${name}`
   return { upload_url: demoUploadUrl(key), s3_key: key }
@@ -615,6 +729,7 @@ on("POST", "/photos", ({ body }) => {
   }
   const inspectionId = Number(body.inspection_id)
   find(db.inspections, inspectionId, "Inspection")
+  ensureOpen(inspectionId)
   if (body.shot_slot) {
     throw new HttpError(
       422,
@@ -651,6 +766,7 @@ on("POST", "/photos", ({ body }) => {
 // Increment 15 (Block 10A): file a photo, by hand or confirming an AI draft.
 on("PUT", "/photos/{photo_id}/tags", ({ params, body }) => {
   const photo = find(db.photos, num(params[0]), "Photo")
+  ensureOpen(photo.inspection_id)
   if (photo.inspection_id === null) {
     throw new HttpError(422, "Only inspection photos are filed this way")
   }
@@ -682,6 +798,7 @@ on("GET", "/photos/{photo_id}", ({ params }) =>
 )
 on("DELETE", "/photos/{photo_id}", ({ params }) => {
   const photo = find(db.photos, num(params[0]), "Photo")
+  ensureOpen(photo.inspection_id)
   if (photo.itp_item_id) itpRoutes.checkEvidenceDelete(photo)
   forgetStoredFile(photo.s3_key)
   remove(db.photos, (p) => p.id !== photo.id)
@@ -854,6 +971,18 @@ on("DELETE", "/drawings/{drawing_id}", ({ params, query }) => {
     .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
   const revisionOnly = query.get("revision_only") === "true"
   const doomed = new Set(revisionOnly ? [d.id] : series.map((x) => x.id))
+  const signedPins = db.pins.filter(
+    (p) =>
+      doomed.has(p.drawing_id) &&
+      db.inspections.find((i) => i.id === findingInspection(p.finding_id))
+        ?.inspection_status === "closed",
+  ).length
+  if (signedPins) {
+    throw new HttpError(
+      409,
+      `This ${revisionOnly ? "drawing revision" : "drawing"} holds ${plural(signedPins, "pin on a signed record", "pins on signed records")}, and signed records are never deleted. Upload a new revision instead; earlier revisions stay on record.`,
+    )
+  }
   for (const row of series) if (doomed.has(row.id)) forgetStoredFile(row.s3_key)
   remove(db.pins, (p) => !doomed.has(p.drawing_id))
   remove(db.drawings, (x) => !doomed.has(x.id))
@@ -917,6 +1046,7 @@ on("GET", "/pins/{pin_id}", ({ params }) =>
 )
 on("PUT|PATCH", "/pins/{pin_id}", ({ params, body }) => {
   const pin = find(db.pins, num(params[0]), "Pin")
+  ensurePinOpen(pin.finding_id)
   currentOnly(find(db.drawings, pin.drawing_id, "Drawing"))
   itpRoutes.checkPinItem(pin.drawing_id, body.itp_item_id)
   const { position_confirmed: confirmed, ...changes } = body
@@ -935,6 +1065,7 @@ on("PUT|PATCH", "/pins/{pin_id}", ({ params, body }) => {
 })
 on("DELETE", "/pins/{pin_id}", ({ params }) => {
   const pin = find(db.pins, num(params[0]), "Pin")
+  ensurePinOpen(pin.finding_id)
   currentOnly(find(db.drawings, pin.drawing_id, "Drawing"))
   remove(db.pins, (p) => p.id !== num(params[0]))
   return null

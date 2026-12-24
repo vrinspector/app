@@ -22,6 +22,8 @@ import { StatusBadge } from "@/components/Common/StatusBadge"
 import { DrawingPickerMenu } from "@/components/Drawings/DrawingPickerMenu"
 import { FindingsSection } from "@/components/Findings/FindingsSection"
 import { InspectionFormDialog } from "@/components/Inspections/InspectionFormDialog"
+import { ReopenInspectionDialog } from "@/components/Inspections/ReopenInspectionDialog"
+import { SignoffHistory } from "@/components/Inspections/SignoffHistory"
 import { WeatherBadge } from "@/components/Inspections/WeatherBadge"
 import { CaptureBar, usePhotoPicker } from "@/components/Photos/PhotoCapture"
 import { PhotosSection } from "@/components/Photos/PhotosSection"
@@ -34,12 +36,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { LoadingButton } from "@/components/ui/loading-button"
 import useCustomToast from "@/hooks/useCustomToast"
 import { usePhotoUpload } from "@/hooks/usePhotoUpload"
 import { useProjectRole } from "@/hooks/useProjectRole"
 import { formatDate, formatDateTime } from "@/lib/format"
 import {
+  amendmentsQuery,
   inspectionKeys,
   inspectionQuery,
   parseId,
@@ -137,12 +139,18 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [signingOff, setSigningOff] = useState(false)
+  const [reopening, setReopening] = useState(false)
   const [loggingFinding, setLoggingFinding] = useState(false)
 
   const photoUpload = usePhotoUpload(inspection.id, inspection.title)
   const picker = usePhotoPicker(photoUpload.addFiles)
 
   const isClosed = inspection.inspection_status === "closed"
+  // Increment 25: signed records are kept — a signed-off inspection, or one
+  // with sign-off history, cannot be deleted.
+  const history = useQuery(amendmentsQuery(inspection.id))
+  const hasHistory = (history.data?.length ?? 0) > 0
+  const canDelete = !isClosed && !hasHistory
   const type = inspection.inspection_type ?? inspection.type
   const projectParams = { projectId: String(inspection.project_id) }
 
@@ -169,20 +177,6 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
       setSigningOff(false)
       showErrorToast(extractErrorMessage(error))
     },
-  })
-
-  const reopenMutation = useMutation({
-    mutationFn: async () =>
-      (
-        await InspectionsService.reopenInspection({
-          path: { inspection_id: inspection.id },
-        })
-      ).data as InspectionPublic,
-    onSuccess: (updated) => {
-      showSuccessToast("Inspection reopened")
-      applyUpdate(updated)
-    },
-    onError: (error: Error) => showErrorToast(extractErrorMessage(error)),
   })
 
   const deleteMutation = useMutation({
@@ -243,15 +237,14 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
           canWrite ? (
             <>
               {isClosed ? (
-                <LoadingButton
+                <Button
                   variant="outline"
-                  loading={reopenMutation.isPending}
-                  onClick={() => reopenMutation.mutate()}
+                  onClick={() => setReopening(true)}
                   data-testid="reopen-inspection"
                 >
                   <RotateCcw />
                   Reopen
-                </LoadingButton>
+                </Button>
               ) : (
                 <Button
                   onClick={() => setSigningOff(true)}
@@ -284,10 +277,22 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
                   <DropdownMenuItem
                     variant="destructive"
                     onSelect={() => setDeleting(true)}
+                    disabled={!canDelete}
+                    data-testid="delete-inspection"
                   >
                     <Trash2 />
                     Delete inspection
                   </DropdownMenuItem>
+                  {canDelete ? null : (
+                    <p
+                      className="max-w-60 px-2 py-1.5 text-xs text-muted-foreground"
+                      data-testid="delete-inspection-locked"
+                    >
+                      {isClosed
+                        ? "A signed-off inspection is kept on record and cannot be deleted."
+                        : "This inspection has sign-off history, which is kept on record, so it cannot be deleted."}
+                    </p>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </>
@@ -310,8 +315,8 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
               : ""}
           </span>
           <span className="text-white/70">
-            Findings can no longer be added or changed. Photos can still be
-            added.
+            Locked: findings, photos and their pins can no longer be added,
+            changed or deleted. Reopen it with a reason to make a correction.
           </span>
         </div>
       ) : null}
@@ -336,11 +341,14 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
         </dd>
       </dl>
 
+      <SignoffHistory inspectionId={inspection.id} />
+
       <WeatherBadge inspectionId={inspection.id} />
 
       <PhotosSection
         inspectionId={inspection.id}
-        canWrite={canWrite}
+        canWrite={canWrite && !isClosed}
+        canVerify={canWrite}
         uploads={photoUpload.uploads}
         onTakePhoto={picker.openCamera}
         onChoosePhotos={picker.openLibrary}
@@ -360,22 +368,20 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
       <ReportsSection inspectionId={inspection.id} canWrite={canWrite} />
 
       {picker.inputs}
-      {canWrite ? (
+      {canWrite && !isClosed ? (
         <>
           {/* Room for the capture bar so the last card is never hidden under it. */}
           <div className="h-16 sm:hidden" aria-hidden="true" />
           <CaptureBar
             onTakePhoto={picker.openCamera}
             onLogFinding={() => setLoggingFinding(true)}
-            canLogFinding={!isClosed}
+            canLogFinding
             extra={
-              isClosed ? null : (
-                <DrawingPickerMenu
-                  projectId={inspection.project_id}
-                  inspectionId={inspection.id}
-                  compact
-                />
-              )
+              <DrawingPickerMenu
+                projectId={inspection.project_id}
+                inspectionId={inspection.id}
+                compact
+              />
             }
           />
         </>
@@ -391,10 +397,15 @@ function InspectionBody({ inspection, project }: InspectionBodyProps) {
         open={signingOff}
         onOpenChange={setSigningOff}
         title="Sign off this inspection?"
-        description="Signing off closes the inspection and records your name and the time. Findings and photos can no longer be added until it is reopened."
+        description="Signing off closes the inspection and records your name and the time. Its findings, photos and their pins are then locked; reopening needs a reason, and this sign-off stays in the inspection's history."
         confirmLabel="Sign off"
         pending={signoffMutation.isPending}
         onConfirm={() => signoffMutation.mutate()}
+      />
+      <ReopenInspectionDialog
+        inspection={inspection}
+        open={reopening}
+        onOpenChange={setReopening}
       />
       <ConfirmDialog
         open={deleting}

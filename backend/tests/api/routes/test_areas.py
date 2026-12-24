@@ -141,5 +141,9 @@ def test_delete_area_keeps_unsigned_itps_and_refuses_signed(
         is None
     )
 
-    # Deleting the whole project still goes through (owner decision 38).
-    assert client.delete(f"{V1}/projects/{pid}", headers=oh).status_code == 204
+    # Increment 25 (decision C replaces decision 38): the project holds a
+    # signature, so it is archived, never deleted.
+    r = client.delete(f"{V1}/projects/{pid}", headers=oh)
+    assert r.status_code == 409
+    assert "1 ITP signature" in r.json()["detail"]
+    assert "Archive it instead" in r.json()["detail"]

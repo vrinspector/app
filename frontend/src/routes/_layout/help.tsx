@@ -44,6 +44,7 @@ const TOPICS = [
   { id: "getting-started", label: "Getting started" },
   { id: "device-split", label: "Device split" },
   { id: "workflows", label: "Core workflows" },
+  { id: "signed-records", label: "Signed records" },
   { id: "handoff", label: "Field-to-office handoff" },
   { id: "offline", label: "Without signal" },
   { id: "install", label: "Home screen" },
@@ -218,8 +219,9 @@ function Help() {
             </li>
             <li>
               <strong>Sign off</strong> only when the inspection record is ready
-              to close; findings are locked after sign-off.{" "}
-              <strong>Reopen</strong> if follow-up is required.
+              to close; its findings, photos and their pins are locked after
+              sign-off. <strong>Reopen</strong> (with a reason) if a correction
+              is needed — see <a href="#help-signed-records">Signed records</a>.
             </li>
           </ol>
 
@@ -494,6 +496,51 @@ function Help() {
             <strong>Send notice</strong> emails its signers that the work is
             coming up, so they can attend.
           </p>
+        </HelpSection>
+
+        <HelpSection id="signed-records" title="Signed records are kept">
+          <p data-testid="help-signed-records-intro">
+            Once something is signed, it stays exactly as it was signed. The app
+            applies the same rule everywhere, including to changes made without
+            signal that upload later.
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              <strong>A signed-off inspection is locked.</strong> Its details,
+              findings, photos and the drawing pins of its findings cannot be
+              added, changed or deleted, and it cannot be signed off a second
+              time. A new inspection always starts open.
+            </li>
+            <li>
+              <strong>Reopening needs a reason.</strong> Tap{" "}
+              <strong>Reopen</strong> and say why. The earlier sign-off (who and
+              when) and the inspection exactly as it was signed — its findings
+              and photos — are kept in its <strong>Sign-off history</strong>,
+              under the details. Sign it off again when the correction is made.
+            </li>
+            <li>
+              <strong>Notes on a signed ITP line are locked.</strong> Anything
+              you learn afterwards (a retest, a correction) goes in with{" "}
+              <strong>Add comment</strong>: each comment shows who wrote it and
+              when, in order, and cannot be edited or removed.
+            </li>
+            <li>
+              <strong>Nothing signed is deleted.</strong> A project, area, ITP,
+              inspection, drawing or finding that holds a signed-off inspection,
+              sign-off history or an ITP signature cannot be deleted; the app
+              says what it holds. Use <strong>Archive project</strong> to put a
+              finished project away instead — everything in it stays on record
+              and it can be set back to Active from{" "}
+              <strong>Edit project</strong>. A drawing with pins on signed
+              records stays too; upload a new revision instead.
+            </li>
+          </ul>
+          <Note>
+            If you were working without signal when someone else signed off,
+            your waiting changes to that inspection are not applied. The sync
+            panel keeps each one with the reason, so you can reopen the
+            inspection (with a reason) and make them again.
+          </Note>
         </HelpSection>
 
         <HelpSection id="handoff" title="Field-to-office handoff">

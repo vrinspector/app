@@ -77,6 +77,9 @@ export const PROJECT_STATUS_OPTIONS: Option<ProjectStatus>[] = [
   { value: "active", label: "Active" },
   { value: "on_hold", label: "On hold" },
   { value: "complete", label: "Complete" },
+  // Increment 25: how a project with signed records is put away (it cannot
+  // be deleted).
+  { value: "archived", label: "Archived" },
 ]
 
 export const INSPECTION_TYPE_OPTIONS: Option<InspectionType>[] = [

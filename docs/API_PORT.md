@@ -30,8 +30,8 @@ project-bound S3 keys). Where behaviour had to be inferred it is marked
 | `POST /api/inspections` | same → 201 | |
 | `GET /api/inspections/{id}` | same | |
 | — | `PUT/DELETE /api/v1/inspections/{id}` | |
-| `PATCH /api/inspections/{id}/signoff` | same | Block 8B: `inspection_status`=`closed`, `signed_off_by/at` stamped |
-| `PATCH /api/inspections/{id}/reopen` | same | clears the stamp |
+| `PATCH /api/inspections/{id}/signoff` | same | Block 8B: `inspection_status`=`closed`, `signed_off_by/at` stamped. Increment 25: 409 when already signed off |
+| `PATCH /api/inspections/{id}/reopen` | same | clears the stamp. Increment 25: body `{"reason": "…"}` required (422 without); the earlier sign-off and the signed version go to `GET /inspections/{id}/amendments`; 409 when not signed off |
 | `GET /api/findings?inspection_id=N` | same under `/api/v1` | |
 | `POST /api/findings` | same → 201 | 409 while the inspection is signed off |
 | — | `GET/PUT/DELETE /api/v1/findings/{id}` | |

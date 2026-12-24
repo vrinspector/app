@@ -323,15 +323,6 @@ def ensure_finding_in_project(db: Session, finding_id: int, project_id: int) -> 
         raise not_found("Finding not found")
 
 
-def ensure_inspection_open(inspection: Inspection) -> None:
-    """Block 8B: findings are locked once an inspection is signed off."""
-    if inspection.inspection_status == "closed":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Inspection is signed off; reopen it to change findings",
-        )
-
-
 # ── Block 9.5: ITPs, areas and sign-off roles (increment 13) ─────────────────
 # Same object hiding: each row is reached through its project, and a row of a
 # project the caller cannot see is "not found".

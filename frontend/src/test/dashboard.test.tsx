@@ -294,7 +294,7 @@ describe("dashboard", () => {
 })
 
 describe("help guide", () => {
-  it("renders the eight sections with the topic navigation and the pin legend", async () => {
+  it("renders the nine sections with the topic navigation and the pin legend", async () => {
     renderApp("/help")
 
     const guide = within(await screen.findByTestId("help-guide"))
@@ -304,6 +304,7 @@ describe("help guide", () => {
       "Getting started",
       "Device split",
       "Core workflows",
+      "Signed records",
       "Field-to-office handoff",
       "Without signal",
       "Home screen",
@@ -316,6 +317,7 @@ describe("help guide", () => {
       "getting-started",
       "device-split",
       "workflows",
+      "signed-records",
       "handoff",
       "offline",
       "install",

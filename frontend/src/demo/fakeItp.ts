@@ -23,6 +23,7 @@
  */
 import type {
   AreaPublic,
+  ItpItemCommentPublic,
   ItpItemPublic,
   ItpItemRef,
   ItpSignaturePublic,
@@ -169,6 +170,8 @@ export function registerItpRoutes(ctx: ItpContext) {
   const items: ItemRow[] = []
   const roles: RoleRow[] = []
   const signatures: SignatureRow[] = []
+  // Increment 25: dated comments on lines (a signed line's notes lock).
+  const comments: ItpItemCommentPublic[] = []
 
   const get = <T extends { id: number }>(rows: T[], id: number, what: string) =>
     rows.find((r) => r.id === id) ?? fail(404, `${what} not found`)
@@ -1050,9 +1053,46 @@ export function registerItpRoutes(ctx: ItpContext) {
       item.status = status
       if (itp.status === "not_started") itp.status = "in_progress"
     }
-    if ("notes" in body) item.notes = (body.notes as string) ?? null
+    if ("notes" in body) {
+      const notes = (body.notes as string) || null
+      const lineSigned = signatures.some((sig) => sig.itp_item_id === item.id)
+      if (notes !== (item.notes || null) && lineSigned) {
+        fail(
+          409,
+          "This line is signed, so its notes are locked. Add a dated comment instead",
+        )
+      }
+      item.notes = notes
+    }
     item.updated_at = stamp()
     return itemPublic(lineState(item.id).state)
+  })
+  // Increment 25: line comments, oldest first; only ever added.
+  on("GET", "/itps/{itp_id}/comments", ({ params }) => {
+    const itp = get(itps, num(params[0]), "ITP")
+    const ids = new Set(
+      items.filter((i) => i.project_itp_id === itp.id).map((i) => i.id),
+    )
+    return comments.filter((c) => ids.has(c.itp_item_id))
+  })
+  on("GET", "/itp-items/{item_id}/comments", ({ params }) => {
+    const { item } = lineState(num(params[0]))
+    return comments.filter((c) => c.itp_item_id === item.id)
+  })
+  on("POST", "/itp-items/{item_id}/comments", ({ params, body }) => {
+    const { item } = lineState(num(params[0]))
+    const text = String(body.body ?? "").trim()
+    if (!text) fail(422, "Write the comment first")
+    const comment: ItpItemCommentPublic = {
+      id: nextId(comments),
+      public_id: ctx.nextPublicId(),
+      itp_item_id: item.id,
+      body: text,
+      author: me,
+      created_at: stamp(),
+    }
+    comments.push(comment)
+    return comment
   })
   on("POST", "/itp-items/{item_id}/signatures", ({ params, body }) => {
     const { item, itp, state } = lineState(num(params[0]))
@@ -1384,7 +1424,16 @@ export function registerItpRoutes(ctx: ItpContext) {
     return templatePublic(addTemplate(name, description, "draft", body))
   }
 
+  /** Increment 25: ITP signatures a project deletion would remove. */
+  const projectSignatureCount = (projectId: number) => {
+    const ids = new Set(
+      itps.filter((i) => i.project_id === projectId).map((i) => i.id),
+    )
+    return signatures.filter((sig) => ids.has(sig.project_itp_id)).length
+  }
+
   return {
+    projectSignatureCount,
     checkPinItem,
     checkEvidence,
     checkEvidenceDelete,

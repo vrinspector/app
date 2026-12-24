@@ -12,8 +12,10 @@ import {
   type FindingPublic,
   FindingsService,
   GeneratorService,
+  type InspectionAmendmentPublic,
   type InspectionPublic,
   InspectionsService,
+  type ItpItemCommentPublic,
   type ItpItemRef,
   ItpsService,
   type ItpTemplatePublic,
@@ -123,6 +125,8 @@ export const itpKeys = {
   template: (templateId: number) => ["itp-templates", templateId] as const,
   /** Evidence photos of one ITP line (increment 13.6). */
   photos: (itemId: number) => ["itp-items", itemId, "photos"] as const,
+  /** Increment 25: the dated line comments of one ITP. */
+  comments: (itpId: number) => ["itps", itpId, "comments"] as const,
 }
 
 /** Increment 14: signing links and sign-off packs of an ITP or an area. */
@@ -154,6 +158,9 @@ export const inspectionKeys = {
     ["inspections", inspectionId, "reports"] as const,
   weather: (inspectionId: number) =>
     ["inspections", inspectionId, "weather"] as const,
+  /** Increment 25: every reopening, with the signed version kept. */
+  amendments: (inspectionId: number) =>
+    ["inspections", inspectionId, "amendments"] as const,
 }
 
 export const dashboardQuery = () =>
@@ -451,6 +458,27 @@ export const projectItpsQuery = (projectId: number) =>
     queryFn: async () =>
       (await ItpsService.listProjectItps({ path: { project_id: projectId } }))
         .data ?? [],
+  })
+
+/** Increment 25: every reopening of an inspection, oldest first. */
+export const amendmentsQuery = (inspectionId: number) =>
+  queryOptions<InspectionAmendmentPublic[]>({
+    queryKey: inspectionKeys.amendments(inspectionId),
+    queryFn: async () =>
+      (
+        await InspectionsService.listAmendments({
+          path: { inspection_id: inspectionId },
+        })
+      ).data as InspectionAmendmentPublic[],
+  })
+
+/** Increment 25: the dated comments on the lines of one ITP, oldest first. */
+export const itpCommentsQuery = (itpId: number) =>
+  queryOptions<ItpItemCommentPublic[]>({
+    queryKey: itpKeys.comments(itpId),
+    queryFn: async () =>
+      (await ItpsService.listItpComments({ path: { itp_id: itpId } }))
+        .data as ItpItemCommentPublic[],
   })
 
 export const itpQuery = (itpId: number) =>

@@ -28,6 +28,9 @@ import { QueuedPhotoTile } from "./QueuedPhotoTile"
 interface PhotosSectionProps {
   inspectionId: number
   canWrite: boolean
+  /** Checking an older photo changes nothing on record, so it stays open on
+   * a signed-off inspection (increment 25). Defaults to ``canWrite``. */
+  canVerify?: boolean
   uploads: PhotoUpload[]
   onTakePhoto: () => void
   onChoosePhotos: () => void
@@ -38,6 +41,7 @@ interface PhotosSectionProps {
 export function PhotosSection({
   inspectionId,
   canWrite,
+  canVerify = canWrite,
   uploads,
   onTakePhoto,
   onChoosePhotos,
@@ -148,6 +152,7 @@ export function PhotosSection({
               index={viewing}
               onIndexChange={setViewing}
               canWrite={canWrite}
+              canVerify={canVerify}
             />
           </>
         )}

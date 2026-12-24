@@ -22,6 +22,7 @@ const TONE_BY_VALUE: Record<string, StatusTone> = {
   active: "positive",
   on_hold: "neutral",
   complete: "settled",
+  archived: "neutral",
   // inspection status (INSPECTION_STATUSES) — "open" shared with findings
   closed: "settled",
   // finding status (FINDING_STATUSES)
