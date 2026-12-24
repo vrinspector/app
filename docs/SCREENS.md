@@ -1667,3 +1667,56 @@ and `src/lib/sync/upload.test.ts`.
 141. **Reopening clears the sign-off on the inspection itself** (it is open
      again) and moves it to the history. Reports printed after reopening show
      it as open until it is signed off again.
+
+## Increment 26 — Measurements (owner decision B)
+
+Numbers are typed the US way, kept exactly as typed, and checked exactly. A
+reading outside a hold point's limit stops Pass until someone else approves a
+written exception.
+
+| Where | What |
+|---|---|
+| ITP line, measured value | Placeholder "e.g. 1,250.5". `1,5` or `12,34` is refused under the box with an example ("…in US numbers a comma separates thousands, so it is not guessed…"), and nothing is sent. What was typed is shown back as typed (`1.00` stays `1.00`), with **Reading by …** |
+| ITP line, label | "· required" on a required-reading line; "· limit 1,200–1,300 psi" where the limit blocks, "· required …" where it is a warning |
+| ITP line, Pass | Disabled (with the reason as its tooltip) while a required reading is missing or a blocking limit is exceeded without an exception |
+| ITP line, out of tolerance | On a blocking line: "Out of tolerance (required …) — blocks Pass without a written exception" and **Approve exception** for an owner or inspector who did not take the reading; the person who took it sees "You took this reading, so someone else approves an exception" |
+| Approve exception dialog | Shows the reading, the limit and who took it; asks **Why the reading is accepted** (required). Afterwards the line shows "Exception approved by …, on …: …" |
+| Signing page | The reading as typed and the exception, if any; a line waiting for an exception is not offered for signing |
+| Sign-off pack | Reading as typed with unit, "Required … · reading by …", and the exception (who, when, why) |
+| ITP import | Number lines get **min** / **max** boxes; a limit that is not a US number is flagged under the box and stops Save. Limits the AI read that are not US numbers are left blank and listed in the notice |
+| Templates | `min` / `max` may be written as text (`"1,250.5"`); new options `valueRequired` and `limitBlocking` |
+| Help | New section **Measurements** |
+
+Demo: readings, the refusals and the warning-only duct-bank line work on the
+sample data. The demo has one person, so (as with decision A) it lets you
+approve an exception for your own reading; the real API does not.
+
+Tests: `backend/tests/core/test_measure.py` (the four examples, decimal
+places, exact comparisons, template limits and options, import limits),
+`backend/tests/api/routes/test_measurements.py` (line form, warning and
+blocking lines, required readings, the exception and who may approve it, in-app
+signing and signing links, the pack and the review snapshot, an offline
+replay, the ITP import), the migration test, `src/lib/measure.test.ts`,
+`src/test/measurements.test.tsx`, `src/lib/itpImport.test.ts`,
+`src/lib/itp.test.ts`, `src/lib/sync/upload.test.ts` and the line-evidence
+walk in `tests/demo/itp.spec.ts`.
+
+### Decisions for the owner (increment 26)
+
+142. **Who may approve an exception:** any project owner or inspector except
+     the person who took the reading (viewers cannot). It does not have to be
+     the hold point's named signer, and the same person may approve the
+     exception and then release the hold point. Say if it should be the
+     role's signer, an owner only, or two different people.
+143. **An exception covers one reading.** Entering a new reading clears it;
+     it cannot otherwise be withdrawn. On a passed line, a new out-of-range
+     reading is refused until the result is set back or a new exception is
+     approved.
+144. **Readings already on file** keep their value, but who took them is not
+     known, so an exception for one needs the reading entered again. Values
+     saved before this increment had their trailing zeros dropped
+     (`1,250.0` → `1250`); that cannot be recovered.
+145. **Fail and N/A need no reading**, even on a required-reading line.
+146. **Template limits stay stored as plain numbers** and are read back as the
+     decimal that was written; that is exact for any limit of up to 15
+     significant digits.

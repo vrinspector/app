@@ -119,9 +119,33 @@ describe("ITP template bodies (mirror of the API's parser)", () => {
     expect(() => parseTemplateBody(q({ min: 5, max: 1 }))).toThrow(
       /min is greater than max/,
     )
+    // Increment 26: text limits follow the US-number rule, as the API.
     expect(() => parseTemplateBody(q({ min: "low" }))).toThrow(
-      /min must be a number/,
+      /min — “low” is not a number/,
     )
+    expect(() => parseTemplateBody(q({ max: "1,5" }))).toThrow(/not guessed/)
+    expect(() => parseTemplateBody(q({ max: true }))).toThrow(
+      /max must be a number/,
+    )
+    expect(() => parseTemplateBody(q({ valueRequired: "yes" }))).toThrow(
+      /valueRequired must be true or false/,
+    )
+    expect(() => parseTemplateBody(q({ limitBlocking: true }))).toThrow(
+      /limitBlocking needs a number line/,
+    )
+    const ok = parseTemplateBody(
+      q({
+        inputType: "number",
+        min: "1,250.5",
+        valueRequired: true,
+        limitBlocking: true,
+      }),
+    ).items[0]
+    expect(ok).toMatchObject({
+      min: 1250.5,
+      valueRequired: true,
+      limitBlocking: true,
+    })
   })
 
   it("uses panel titles as sections, skips layout elements, adds undeclared roles", () => {

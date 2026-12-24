@@ -20,6 +20,12 @@ copied onto the line at import:
   line takes a measured value. A SurveyJS ``text`` question with
   ``inputType: number`` is a number line and a plain ``text`` / ``comment``
   question a text line, without saying so; ``valueType: "none"`` opts out.
+  Increment 26 (decision B): ``min`` / ``max`` may be JSON numbers or text in
+  the US format (``"1,250.5"``; ``"1,5"`` is refused, not guessed);
+  ``valueRequired: true`` — the line cannot pass without a reading;
+  ``limitBlocking: true`` — a reading outside min / max blocks Pass unless a
+  written exception is approved (always so on a hold line; otherwise out of
+  range is a warning).
 
 Increment 13.8 adds ``photoSet: "three_shot"`` (also written ``three-shot``
 or ``threeShot``): the line needs the three-shot photo set — Context,
@@ -49,6 +55,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.core.measure import MeasureError, parse_us_number
 from app.models import (
     ITP_ITEM_CLASSIFICATIONS,
     ITP_PHOTO_SETS,
@@ -104,6 +111,8 @@ class ParsedItem:
     unit: str | None = None
     min_value: float | None = None
     max_value: float | None = None
+    value_required: bool = False
+    limit_blocking: bool = False
     result_scale: str | None = None
     approved_label: str | None = None
 
@@ -201,15 +210,30 @@ def normalise_classification(value: Any) -> str | None:
 
 
 def _number(element: dict[str, Any], key: str, label: str) -> float | None:
+    """A limit: a JSON number, or text in the US format (increment 26)."""
     raw = element.get(key)
     if raw is None or raw == "":
         return None
     if isinstance(raw, bool):
         raise TemplateError(f"“{label}”: {key} must be a number")
-    try:
-        return float(raw)
-    except (TypeError, ValueError) as exc:
-        raise TemplateError(f"“{label}”: {key} must be a number") from exc
+    if isinstance(raw, int | float):
+        number = float(raw)
+        if number != number or number in (float("inf"), float("-inf")):
+            raise TemplateError(f"“{label}”: {key} must be a number")
+        return number
+    if isinstance(raw, str):
+        try:
+            return float(parse_us_number(raw).decimal)
+        except MeasureError as exc:
+            raise TemplateError(f"“{label}”: {key} — {exc}") from exc
+    raise TemplateError(f"“{label}”: {key} must be a number")
+
+
+def _flag(element: dict[str, Any], key: str, label: str) -> bool:
+    raw = element.get(key, False)
+    if not isinstance(raw, bool):
+        raise TemplateError(f"“{label}”: {key} must be true or false")
+    return raw
 
 
 def _short(element: dict[str, Any], key: str, label: str, limit: int) -> str | None:
@@ -283,6 +307,14 @@ def _evidence(element: dict[str, Any], label: str) -> dict[str, Any]:
     high = _number(element, "max", label)
     if low is not None and high is not None and low > high:
         raise TemplateError(f"“{label}”: min is greater than max")
+    required = _flag(element, "valueRequired", label)
+    if required and value_type is None:
+        raise TemplateError(f"“{label}”: valueRequired needs a valueType")
+    blocking = _flag(element, "limitBlocking", label)
+    if blocking and (value_type != "number" or (low is None and high is None)):
+        raise TemplateError(
+            f"“{label}”: limitBlocking needs a number line with min or max"
+        )
     return {
         "acceptance_criteria": _text(element.get("acceptanceCriteria")),
         "reference": _short(element, "reference", label, 255),
@@ -293,6 +325,8 @@ def _evidence(element: dict[str, Any], label: str) -> dict[str, Any]:
         "unit": _short(element, "unit", label, 40) if value_type else None,
         "min_value": low if value_type == "number" else None,
         "max_value": high if value_type == "number" else None,
+        "value_required": required,
+        "limit_blocking": blocking,
     }
 
 

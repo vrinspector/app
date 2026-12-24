@@ -44,6 +44,7 @@ const TOPICS = [
   { id: "getting-started", label: "Getting started" },
   { id: "device-split", label: "Device split" },
   { id: "workflows", label: "Core workflows" },
+  { id: "measurements", label: "Measurements" },
   { id: "signed-records", label: "Signed records" },
   { id: "handoff", label: "Field-to-office handoff" },
   { id: "offline", label: "Without signal" },
@@ -439,7 +440,11 @@ function Help() {
             record a measurement — clear cover, slump, air, concrete temperature
             — have a box for the value with its unit (US customary by default),
             entered alongside Pass or Fail; a value outside the line's limits is
-            flagged <strong>Out of tolerance</strong>.
+            flagged <strong>Out of tolerance</strong> (see{" "}
+            <a className="underline" href="#help-measurements">
+              Measurements
+            </a>
+            ).
           </p>
           <p>
             Some lines ask for the <strong>three-shot set</strong>: a{" "}
@@ -496,6 +501,45 @@ function Help() {
             <strong>Send notice</strong> emails its signers that the work is
             coming up, so they can attend.
           </p>
+        </HelpSection>
+
+        <HelpSection id="measurements" title="Measurements">
+          <p data-testid="help-measurements-intro">
+            Type numbers the US way: a <strong>point</strong> before decimals
+            and <strong>commas only between thousands</strong>, for example{" "}
+            <strong>1,250.5</strong> or <strong>1250.5</strong>. An entry such
+            as <em>1,5</em> or <em>12,34</em> is refused with an example rather
+            than guessed — type <strong>1.5</strong> for one and a half, or{" "}
+            <strong>1,500</strong> for fifteen hundred. The same rule applies on
+            the line, to changes made without signal, to limits in templates and
+            to the ITP import.
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              <strong>What you type is kept.</strong> The reading is stored as
+              you entered it, with its decimal places (<em>1.00</em> stays{" "}
+              <em>1.00</em>) and its unit, and with who took it. The pack prints
+              it the same way, next to the limit.
+            </li>
+            <li>
+              <strong>Limits are checked exactly.</strong> A reading exactly on
+              a limit is in tolerance.
+            </li>
+            <li>
+              <strong>Required readings.</strong> A line marked{" "}
+              <em>required</em> cannot pass until a reading is on file.
+            </li>
+            <li>
+              <strong>Out of tolerance on a hold point blocks Pass.</strong> On
+              a hold point — or a line whose template says the limit blocks — a
+              reading outside the limit stops Pass and release. It can pass only
+              if someone approves a <strong>written exception</strong>: their
+              name, the date and why, kept with the line, shown to the signer
+              and printed in the pack. The person who took the reading cannot
+              approve it. A new reading needs a new exception. On every other
+              line, out of tolerance is a warning.
+            </li>
+          </ul>
         </HelpSection>
 
         <HelpSection id="signed-records" title="Signed records are kept">

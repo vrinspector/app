@@ -839,8 +839,39 @@ class ItpItem(SQLModel, table=True):
     value_unit: str | None = Field(default=None, sa_column=Column(String(40)))
     value_min: float | None = Field(default=None, sa_column=Column(Float))
     value_max: float | None = Field(default=None, sa_column=Column(Float))
-    # What was entered on site, as typed (numbers normalised on save).
+    # The reading used for checks: for a number line the US-format entry
+    # without grouping commas, decimal places kept ("1,250.50" → "1250.50");
+    # for a text line what was entered.
     measured_value: str | None = Field(default=None, sa_column=Column(Text))
+    # Increment 26 (decision B): the reading exactly as typed, its unit at
+    # the time, and who took it (NULL on readings entered before 26).
+    measured_entry: str | None = Field(default=None, sa_column=Column(Text))
+    measured_unit: str | None = Field(default=None, sa_column=Column(String(40)))
+    measured_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    measured_by_sub: str | None = Field(default=None, sa_column=Column(String(255)))
+    measured_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    # Template options: the line needs a reading before it can pass; an
+    # out-of-range reading blocks Pass (always so on a hold line).
+    value_required: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=text("false")),
+    )
+    limit_blocking: bool = Field(
+        default=False,
+        sa_column=Column(Boolean, nullable=False, server_default=text("false")),
+    )
+    # Decision B: the written exception that lets an out-of-range reading on a
+    # blocking line pass — who, when, why, and the reading it covers (a new
+    # reading needs a new exception). Never approved by whoever took it.
+    exception_reason: str | None = Field(default=None, sa_column=Column(Text))
+    exception_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    exception_by_sub: str | None = Field(default=None, sa_column=Column(String(255)))
+    exception_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    exception_value: str | None = Field(default=None, sa_column=Column(Text))
     # Increment 24 (decision A): who last recorded the result (status, value
     # or conditions) and when. NULL on lines recorded before increment 24: a
     # hold point with an unknown recorder is not released until the result is
@@ -2333,6 +2364,20 @@ class ItpItemUpdate(SQLModel):
     conditions: str | None = Field(default=None, max_length=4000)
 
 
+class ItpItemExceptionCreate(SQLModel):
+    """Increment 26 (decision B): a written exception for an out-of-range reading."""
+
+    reason: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Write why the reading is accepted")
+        return value
+
+
 class ItpItemCommentCreate(SQLModel):
     """Increment 25: a dated comment on a line (the way to add to a signed one)."""
 
@@ -2436,6 +2481,21 @@ class ItpItemPublic(SQLModel):
     measured_value: str | None = None
     # True / False for a number line with limits and a value; else null.
     out_of_tolerance: bool | None = None
+    # Increment 26 (decision B): the reading as typed, its unit, who took it;
+    # whether a reading is required and whether the limit blocks Pass (always
+    # on a hold line); the written exception (who, when, why) and whether it
+    # covers the current reading; and what stops Pass, in words (null: nothing).
+    measured_entry: str | None = None
+    measured_unit: str | None = None
+    measured_by: str | None = None
+    measured_at: datetime | None = None
+    value_required: bool = False
+    limit_blocking: bool = False
+    exception_reason: str | None = None
+    exception_by: str | None = None
+    exception_at: datetime | None = None
+    exception_current: bool = False
+    reading_problem: str | None = None
     # Increment 13.9: "release" or null; the wording of Approved on this line;
     # the written conditions; and the result in words ("Approved to pour",
     # "Approved with conditions", "Rejected"; null while pending or on an
@@ -2605,6 +2665,11 @@ class SignLine(SQLModel):
     measured_value: str | None
     value_unit: str | None
     out_of_tolerance: bool | None
+    # Increment 26: the reading as typed and the written exception, if any.
+    measured_entry: str | None = None
+    exception_reason: str | None = None
+    exception_by: str | None = None
+    exception_at: datetime | None = None
     notes: str | None
     conditions: str | None
     acceptance_criteria: str | None

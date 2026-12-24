@@ -486,6 +486,21 @@ hold point, never whoever recorded its result:
   to a stand-in address (`signer_email` other than the role's) or to the
   recorder cannot release it.
 
+## Measurements (increment 26, owner decision B)
+
+| Route | Change |
+|---|---|
+| `PUT /itp-items/{id}` | `measured_value` on a number line must be a US number (`1,250.5`, `1250.5`); `1,5`, `12,34` and anything else → 422 with a plain example. Stores the entry as typed (`measured_entry`), the value with its decimal places (`measured_value`), the unit and who took it. A new reading clears an exception that covered the old one. 409 (nothing saved) when the line would be Pass with a missing required reading, or with a reading outside a blocking limit and no exception covering it |
+| `PUT /itp-items/{id}/exception` | New. `{reason}` (required). Owner or inspector; only on a line whose limit blocks (hold line with limits, or `limitBlocking`) and whose reading is outside it. 403 for the person who took the reading, 409 when the reader is unknown (enter it again), within the limit, warning-only, already covered, signed or past an unreleased hold point. Returns the line |
+| `POST /itp-items/{id}/signatures` | 409 "Not signed: …" on a passed line with a reading problem |
+| Signing links | Such a line is *waiting* ("waiting for a written exception" / "required reading") |
+| `ItpItemPublic` | Adds `measured_entry`, `measured_unit`, `measured_by`, `measured_at`, `value_required`, `limit_blocking` (effective: true on hold lines with limits), `exception_reason`, `exception_by`, `exception_at`, `exception_current` and `reading_problem` (what stops Pass, in words, or null) |
+| `SignLine` | Adds `measured_entry` and the exception (`exception_reason`, `exception_by`, `exception_at`) when it covers the current reading |
+| Templates | `min` / `max` may be text in the US format; `valueRequired`, `limitBlocking` (booleans) |
+| `POST /ai/itp-import`, the public generator | Draft lines carry `min_value` / `max_value` as written; one the AI read that is not a US number is cleared and listed in `notes`. `…/save` refuses one the inspector typed (422, same example) |
+| Review snapshot | Adds the entry, unit, reader, the two options and the exception, so a change to any of them stops a signature |
+| Pack | Prints the entry with its unit, the limit, who took the reading and the exception (who, when, why) |
+
 ## Authorization (carried over from the July 2026 hardening)
 
 * Every object is reached through its project; non-members get **404** with

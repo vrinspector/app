@@ -279,7 +279,7 @@ idempotent; downgrade refuses while rows exist.
 | itp_items | value_type | varchar(10) NULL | `number` / `text`; NULL = result only |
 | itp_items | value_unit | varchar(40) NULL | e.g. in, psi, °F |
 | itp_items | value_min / value_max | double precision NULL | Number lines only; outside → `out_of_tolerance` |
-| itp_items | measured_value | text NULL | As entered (numbers normalised, `1,250.0` → `1250`) |
+| itp_items | measured_value | text NULL | The reading used for checks. Since increment 26: a number without grouping commas, decimal places kept (`1,250.50` → `1250.50`); before it, normalised (`1,250.0` → `1250`) |
 | photos | itp_item_id | integer NULL FK → itp_items ON DELETE CASCADE, indexed | Evidence photo of one line |
 | photos | inspection_id | now NULL-able | Check `ck_photos_one_parent`: `num_nonnulls(inspection_id, itp_item_id) = 1` |
 
@@ -475,3 +475,28 @@ inspection `photos` (inspection signed off), ITP line `photos` (line signed),
 line). The increment 12 guards on areas, ITPs and ITP items stay.
 
 `projects.status` takes `archived` (API only; the column is free text).
+
+## Measurements (increment 26, migration `b6e1d4f9a207`)
+
+Owner decision B. One rule in `backend/app/core/measure.py` (mirrored in
+`frontend/src/lib/measure.ts`): a number is written the US way — commas only
+between groups of three digits, a point before decimals. `1,250.5` and
+`1250.5` are accepted; `1,5` and `12,34` are refused with an example, never
+guessed. The value used for checks keeps its decimal places (`1.00` stays
+`1.00`) and is compared with `Decimal`, not floating point. Template limits
+stay in the `double precision` columns (their JSON is parsed as a float) and
+are turned back into the decimal that was written with the shortest
+round-trip text (`repr`), exact for limits of up to 15 significant digits.
+
+| Column (`itp_items`) | Type | Notes |
+|---|---|---|
+| `measured_entry` | text NULL | The reading exactly as typed |
+| `measured_unit` | varchar(40) NULL | The line's unit at the time of the reading |
+| `measured_by`, `measured_by_sub`, `measured_at` | varchar(255), varchar(255), timestamptz, NULL | Who took the reading. NULL on readings entered before increment 26: an exception for one needs the reading entered again |
+| `value_required` | boolean NOT NULL DEFAULT false | Template `valueRequired`: the line cannot pass without a reading |
+| `limit_blocking` | boolean NOT NULL DEFAULT false | Template `limitBlocking`: out of range blocks Pass. Hold lines with limits always block, whatever this says |
+| `exception_reason`, `exception_by`, `exception_by_sub`, `exception_at` | text, varchar(255), varchar(255), timestamptz, NULL | The written exception (who, when, why). Never the person who took the reading |
+| `exception_value` | text NULL | The reading the exception covers; a new reading needs a new exception |
+
+Upgrade is additive and idempotent; no row changes. Downgrade refuses while
+any line holds a reading entry, an exception or one of the two options.

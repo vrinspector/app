@@ -363,6 +363,30 @@ test("line evidence: criteria, required photo, measured value with tolerance", a
   await bends.getByTestId("itp-result-pass").click()
   await expect(bends).toHaveAttribute("data-status", "pass")
   await expect(value).toHaveValue("270")
+
+  // Increment 26 (decision B): US numbers only, refused with an example and
+  // never guessed; decimal places kept; on a review line out of tolerance
+  // stays a warning.
+  for (const entry of ["1,5", "12,34"]) {
+    await value.fill(entry)
+    await value.press("Enter")
+    await expect(bends.getByTestId("itp-measured-problem")).toContainText(
+      "not guessed",
+    )
+  }
+  await value.fill("1,250.5")
+  await value.press("Enter")
+  await expect(bends.getByTestId("itp-measured-problem")).toHaveCount(0)
+  await expect(bends.getByTestId("itp-out-of-tolerance")).toBeVisible()
+  await expect(bends.getByTestId("itp-out-of-tolerance")).not.toContainText(
+    "blocks Pass",
+  )
+  await expect(bends).toHaveAttribute("data-status", "pass")
+  await value.fill("270.0")
+  await value.press("Enter")
+  await expect(bends.getByTestId("itp-out-of-tolerance")).toHaveCount(0)
+  // The saved entry comes back as typed (it was "270" before increment 26).
+  await expect(value).toHaveValue("270.0")
 })
 
 test("an ITP line is marked on a drawing and shows its pin both ways", async ({

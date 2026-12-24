@@ -1059,6 +1059,14 @@ export type ImportLine = {
      * Unit
      */
     unit?: string | null;
+    /**
+     * Min Value
+     */
+    min_value?: string | null;
+    /**
+     * Max Value
+     */
+    max_value?: string | null;
 };
 
 /**
@@ -1351,6 +1359,18 @@ export type ItpItemCommentPublic = {
 };
 
 /**
+ * ItpItemExceptionCreate
+ *
+ * Increment 26 (decision B): a written exception for an out-of-range reading.
+ */
+export type ItpItemExceptionCreate = {
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
  * ItpItemPublic
  */
 export type ItpItemPublic = {
@@ -1458,6 +1478,50 @@ export type ItpItemPublic = {
      * Out Of Tolerance
      */
     out_of_tolerance?: boolean | null;
+    /**
+     * Measured Entry
+     */
+    measured_entry?: string | null;
+    /**
+     * Measured Unit
+     */
+    measured_unit?: string | null;
+    /**
+     * Measured By
+     */
+    measured_by?: string | null;
+    /**
+     * Measured At
+     */
+    measured_at?: string | null;
+    /**
+     * Value Required
+     */
+    value_required?: boolean;
+    /**
+     * Limit Blocking
+     */
+    limit_blocking?: boolean;
+    /**
+     * Exception Reason
+     */
+    exception_reason?: string | null;
+    /**
+     * Exception By
+     */
+    exception_by?: string | null;
+    /**
+     * Exception At
+     */
+    exception_at?: string | null;
+    /**
+     * Exception Current
+     */
+    exception_current?: boolean;
+    /**
+     * Reading Problem
+     */
+    reading_problem?: string | null;
     /**
      * Result Scale
      */
@@ -2993,6 +3057,22 @@ export type SignLine = {
      * Out Of Tolerance
      */
     out_of_tolerance: boolean | null;
+    /**
+     * Measured Entry
+     */
+    measured_entry?: string | null;
+    /**
+     * Exception Reason
+     */
+    exception_reason?: string | null;
+    /**
+     * Exception By
+     */
+    exception_by?: string | null;
+    /**
+     * Exception At
+     */
+    exception_at?: string | null;
     /**
      * Notes
      */
@@ -5787,6 +5867,36 @@ export type itpsUpdateItpItemResponses = {
 };
 
 export type itpsUpdateItpItemResponse = itpsUpdateItpItemResponses[keyof itpsUpdateItpItemResponses];
+
+export type itpsApproveReadingExceptionData = {
+    body: ItpItemExceptionCreate;
+    path: {
+        /**
+         * Item Id
+         */
+        item_id: number;
+    };
+    query?: never;
+    url: '/api/v1/itp-items/{item_id}/exception';
+};
+
+export type itpsApproveReadingExceptionErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type itpsApproveReadingExceptionError = itpsApproveReadingExceptionErrors[keyof itpsApproveReadingExceptionErrors];
+
+export type itpsApproveReadingExceptionResponses = {
+    /**
+     * Successful Response
+     */
+    200: ItpItemPublic;
+};
+
+export type itpsApproveReadingExceptionResponse = itpsApproveReadingExceptionResponses[keyof itpsApproveReadingExceptionResponses];
 
 export type itpsListItpCommentsData = {
     body?: never;

@@ -32,6 +32,7 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from app.core.doc_numbers import effective_project_code, itp_doc_number
+from app.core.measure import outside, tolerance_text
 from app.core.storage import storage
 from app.models import (
     RELEASE_APPROVED_LABEL,
@@ -171,6 +172,16 @@ class ItpState:
             n = self.fail_count
             reasons.append(
                 f"{n} line{'s' if n != 1 else ''} failed — fix and re-record"
+            )
+        bad = sum(
+            1
+            for s in self.items
+            if s.item.status == "pass" and reading_problem(s.item) is not None
+        )
+        if bad:
+            reasons.append(
+                f"{bad} passed line{'s' if bad != 1 else ''} with a missing or "
+                "out-of-range reading — enter the reading or approve an exception"
             )
         for hold in self.open_holds:
             waiting = ", ".join(r.role_name for r in hold.missing_roles)
@@ -313,18 +324,63 @@ def load_itp_state(db: Session, itp: ProjectItp) -> ItpState:
 
 
 def out_of_tolerance(item: ItpItem) -> bool | None:
-    """For a number line with a value and a min and / or max: outside them?"""
+    """For a number line with a value and a min and / or max: outside them?
+
+    Increment 26: compared as exact decimals (``app/core/measure.py``).
+    """
     if item.value_type != "number" or item.measured_value is None:
         return None
     if item.value_min is None and item.value_max is None:
         return None
-    try:
-        value = float(item.measured_value)
-    except ValueError:  # pragma: no cover - normalised on save
-        return None
-    return (item.value_min is not None and value < item.value_min) or (
-        item.value_max is not None and value > item.value_max
+    return outside(item.measured_value, item.value_min, item.value_max)
+
+
+def limit_blocks(item: ItpItem) -> bool:
+    """Decision B: does an out-of-range reading block Pass on this line?
+
+    Always on a hold line with limits; elsewhere only when the template sets
+    ``limitBlocking``. Otherwise out of range is a warning.
+    """
+    if item.value_type != "number":
+        return False
+    if item.value_min is None and item.value_max is None:
+        return False
+    return item.classification == "hold" or item.limit_blocking
+
+
+def exception_current(item: ItpItem) -> bool:
+    """Is there a written exception for the reading now on the line?"""
+    return (
+        item.exception_at is not None
+        and item.measured_value is not None
+        and item.exception_value == item.measured_value
     )
+
+
+def shown_reading(item: ItpItem) -> str:
+    """The reading as typed, with its unit ("1,250.5 psi")."""
+    value = item.measured_entry or item.measured_value or ""
+    unit = item.measured_unit or item.value_unit
+    return f"{value} {unit}" if unit else value
+
+
+def reading_problem(item: ItpItem) -> str | None:
+    """What about the reading stops this line passing or being signed, or None.
+
+    A required reading must be on file; on a blocking line an out-of-range
+    reading needs a written exception that covers it (decision B).
+    """
+    if item.value_required and item.measured_value is None:
+        noun = "a measured value" if item.value_type == "number" else "a reading"
+        return f"This line needs {noun} on file — enter it first"
+    if limit_blocks(item) and out_of_tolerance(item) and not exception_current(item):
+        limits = tolerance_text(item.value_min, item.value_max, item.value_unit)
+        return (
+            f"The reading {shown_reading(item)} is outside the limit "
+            f"(required {limits}). It can pass only with a written exception "
+            "approved by someone other than the person who took the reading"
+        )
+    return None
 
 
 def result_label(item: ItpItem) -> str | None:
@@ -371,6 +427,17 @@ def item_public(state: ItemState) -> ItpItemPublic:
         value_max=item.value_max,
         measured_value=item.measured_value,
         out_of_tolerance=out_of_tolerance(item),
+        measured_entry=item.measured_entry,
+        measured_unit=item.measured_unit,
+        measured_by=item.measured_by,
+        measured_at=item.measured_at,
+        value_required=item.value_required,
+        limit_blocking=limit_blocks(item),
+        exception_reason=item.exception_reason,
+        exception_by=item.exception_by,
+        exception_at=item.exception_at,
+        exception_current=exception_current(item),
+        reading_problem=reading_problem(item),
         result_scale=item.result_scale,
         approved_label=item.approved_label,
         conditions=item.conditions,
@@ -413,9 +480,22 @@ def line_snapshot(state: ItemState) -> dict[str, Any]:
         "status": item.status,
         "result_label": result_label(item),
         "measured_value": item.measured_value,
+        "measured_entry": item.measured_entry,
+        "measured_unit": item.measured_unit,
+        "measured_by": item.measured_by,
         "value_unit": item.value_unit,
         "value_min": item.value_min,
         "value_max": item.value_max,
+        "value_required": item.value_required,
+        "limit_blocking": limit_blocks(item),
+        "exception": {
+            "reason": item.exception_reason,
+            "by": item.exception_by,
+            "at": item.exception_at.isoformat() if item.exception_at else None,
+            "value": item.exception_value,
+        }
+        if item.exception_at is not None
+        else None,
         "conditions": item.conditions,
         "notes": item.notes,
         "recorded_by": item.result_recorded_by,

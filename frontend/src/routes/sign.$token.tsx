@@ -461,7 +461,7 @@ function LineRow({ line, token }: { line: SignLine; token: string }) {
             {result}
           </strong>
           {line.measured_value
-            ? ` · ${line.measured_value}${line.value_unit ? ` ${line.value_unit}` : ""}`
+            ? ` · ${line.measured_entry ?? line.measured_value}${line.value_unit ? ` ${line.value_unit}` : ""}`
             : ""}
           {line.out_of_tolerance ? (
             <span className="text-status-critical-fg"> · out of tolerance</span>
@@ -470,6 +470,18 @@ function LineRow({ line, token }: { line: SignLine; token: string }) {
             ? ` · ${line.photo_count} photo${line.photo_count === 1 ? "" : "s"}`
             : ""}
         </p>
+        {line.exception_reason ? (
+          <p
+            className="whitespace-pre-wrap border-l-2 border-vri-copper pl-2 text-sm"
+            data-testid="sign-line-exception"
+          >
+            <strong>Exception</strong> approved by {line.exception_by}
+            {line.exception_at
+              ? ` on ${new Date(line.exception_at).toLocaleDateString()}`
+              : ""}
+            : {line.exception_reason}
+          </p>
+        ) : null}
         {line.conditions ? (
           <p className="whitespace-pre-wrap border-l-2 border-vri-gold pl-2 text-sm">
             Conditions: {line.conditions}

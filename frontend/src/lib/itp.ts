@@ -10,6 +10,7 @@
  */
 
 import type { StatusTone } from "@/components/Common/StatusBadge"
+import { formatLimit, parseUsNumber } from "./measure"
 
 export type Classification = "hold" | "witness" | "review" | "information"
 export type ValueType = "number" | "text"
@@ -274,9 +275,11 @@ export function toleranceLabel(
   unit: string | null | undefined,
 ): string {
   const u = unit ? ` ${unit}` : ""
-  if (min != null && max != null) return `${min}–${max}${u}`
-  if (min != null) return `≥ ${min}${u}`
-  if (max != null) return `≤ ${max}${u}`
+  // Increment 26: limits printed as the server and the pack print them.
+  if (min != null && max != null)
+    return `${formatLimit(min)}–${formatLimit(max)}${u}`
+  if (min != null) return `≥ ${formatLimit(min)}${u}`
+  if (max != null) return `≤ ${formatLimit(max)}${u}`
   return ""
 }
 
@@ -326,6 +329,9 @@ export interface ParsedItem {
   unit: string | null
   min: number | null
   max: number | null
+  /** Increment 26: Pass needs a reading; out of range blocks Pass. */
+  valueRequired: boolean
+  limitBlocking: boolean
 }
 
 export interface ParsedTemplate {
@@ -409,14 +415,29 @@ function* walk(
   }
 }
 
+/** A limit: a JSON number, or text in the US format (increment 26). */
 function readNumber(element: Json, key: string, label: string): number | null {
   const raw = element[key]
   if (raw === undefined || raw === null || raw === "") return null
-  const value = typeof raw === "boolean" ? Number.NaN : Number(raw)
+  if (typeof raw === "string") {
+    const parsed = parseUsNumber(raw)
+    if (!parsed.ok)
+      throw new TemplateError(`“${label}”: ${key} — ${parsed.message}`)
+    return Number(parsed.reading.value)
+  }
+  const value = typeof raw === "number" ? raw : Number.NaN
   if (!Number.isFinite(value)) {
     throw new TemplateError(`“${label}”: ${key} must be a number`)
   }
   return value
+}
+
+function readFlag(element: Json, key: string, label: string): boolean {
+  const raw = element[key] ?? false
+  if (typeof raw !== "boolean") {
+    throw new TemplateError(`“${label}”: ${key} must be true or false`)
+  }
+  return raw
 }
 
 function readShort(
@@ -508,6 +529,19 @@ function readEvidence(element: Json, label: string) {
   if (min !== null && max !== null && min > max) {
     throw new TemplateError(`“${label}”: min is greater than max`)
   }
+  const valueRequired = readFlag(element, "valueRequired", label)
+  if (valueRequired && valueType === null) {
+    throw new TemplateError(`“${label}”: valueRequired needs a valueType`)
+  }
+  const limitBlocking = readFlag(element, "limitBlocking", label)
+  if (
+    limitBlocking &&
+    (valueType !== "number" || (min === null && max === null))
+  ) {
+    throw new TemplateError(
+      `“${label}”: limitBlocking needs a number line with min or max`,
+    )
+  }
   return {
     acceptanceCriteria: text(element.acceptanceCriteria),
     reference: readShort(element, "reference", label, 255),
@@ -518,6 +552,8 @@ function readEvidence(element: Json, label: string) {
     unit: valueType ? readShort(element, "unit", label, 40) : null,
     min: valueType === "number" ? min : null,
     max: valueType === "number" ? max : null,
+    valueRequired,
+    limitBlocking,
   }
 }
 
