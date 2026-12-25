@@ -1,0 +1,2900 @@
+{
+ "publication": {
+  "all_tables": false,
+  "tables": [
+   "drawings",
+   "findings",
+   "inspection_pins",
+   "inspections",
+   "itp_items",
+   "photos",
+   "project_areas",
+   "project_itps",
+   "project_members",
+   "projects",
+   "signoff_roles"
+  ]
+ },
+ "revision": "b6e1d4f9a207",
+ "tables": {
+  "ai_suggestions": {
+   "checks": [
+    "CHECK ((((kind)::text = 'itp_import'::text) OR ((project_id IS NOT NULL) AND (inspection_id IS NOT NULL))))",
+    "CHECK (((kind)::text = ANY ((ARRAY['photo'::character varying, 'voice'::character varying, 'report'::character varying, 'itp_import'::character varying])::text[])))",
+    "CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'confirmed'::character varying, 'dismissed'::character varying, 'failed'::character varying])::text[])))"
+   ],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "decided_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "decided_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "draft": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "edited": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "boolean"
+    },
+    "error": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "input_text": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "input_tokens": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "inspection_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "kind": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "model": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(100)"
+    },
+    "output_tokens": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "photo_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "prompt_version": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(40)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "requested_by": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "requested_by_sub": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "source_files": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "status": {
+     "default": "'draft'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "system_prompt": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "template_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "user_prompt": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "inspection_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "inspections"
+    },
+    {
+     "columns": [
+      "photo_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "photos"
+    },
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    },
+    {
+     "columns": [
+      "template_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_templates"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON ai_suggestions USING btree (inspection_id)",
+    "CREATE INDEX ON ai_suggestions USING btree (photo_id)",
+    "CREATE INDEX ON ai_suggestions USING btree (project_id)",
+    "CREATE INDEX ON ai_suggestions USING btree (template_id)",
+    "CREATE UNIQUE INDEX ON ai_suggestions USING btree (id)",
+    "CREATE UNIQUE INDEX ON ai_suggestions USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "alembic_version": {
+   "checks": [],
+   "columns": {
+    "version_num": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(32)"
+    }
+   },
+   "foreign_keys": [],
+   "indexes": [
+    "CREATE UNIQUE INDEX ON alembic_version USING btree (version_num)"
+   ],
+   "triggers": []
+  },
+  "drawings": {
+   "checks": [],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "discipline": {
+     "default": "'general'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(30)"
+    },
+    "drawing_number": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(100)"
+    },
+    "file_size": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "bigint"
+    },
+    "file_type": {
+     "default": "'png'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(16)"
+    },
+    "filename": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "page_height_pts": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "numeric"
+    },
+    "page_width_pts": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "numeric"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "revision": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "s3_key": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "series_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "superseded_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "thumbnail_url": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "title": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "uploaded_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "view_url": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON drawings USING btree (project_id)",
+    "CREATE INDEX ON drawings USING btree (series_id)",
+    "CREATE UNIQUE INDEX ON drawings USING btree (id)",
+    "CREATE UNIQUE INDEX ON drawings USING btree (public_id)",
+    "CREATE UNIQUE INDEX ON drawings USING btree (series_id) WHERE (superseded_at IS NULL)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON drawings FOR EACH ROW EXECUTE FUNCTION vri_guard_drawing_delete()"
+   ]
+  },
+  "email_send_log": {
+   "checks": [
+    "CHECK (((status)::text = ANY ((ARRAY['queued'::character varying, 'sent'::character varying, 'failed'::character varying, 'skipped'::character varying])::text[])))"
+   ],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "email_type": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(50)"
+    },
+    "error": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "message_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "recipient": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(320)"
+    },
+    "related_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "sent_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "status": {
+     "default": "'queued'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "subject": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "triggered_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON email_send_log USING btree (project_id)",
+    "CREATE UNIQUE INDEX ON email_send_log USING btree (id)",
+    "CREATE UNIQUE INDEX ON email_send_log USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "external_sign_tokens": {
+   "checks": [
+    "CHECK ((char_length((token_hash)::text) = 64))",
+    "CHECK ((num_nonnulls(project_itp_id, area_id) = 1))"
+   ],
+   "columns": {
+    "area_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "created_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "expires_at": {
+     "default": "(now() + '14 days'::interval)",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "project_itp_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "reminder_count": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "revoked": {
+     "default": "false",
+     "nullable": false,
+     "sequence": false,
+     "type": "boolean"
+    },
+    "revoked_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "revoked_reason": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "signer_email": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signoff_role_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "token_hash": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(64)"
+    },
+    "used_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "area_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_areas"
+    },
+    {
+     "columns": [
+      "project_itp_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_itps"
+    },
+    {
+     "columns": [
+      "signoff_role_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "signoff_roles"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON external_sign_tokens USING btree (area_id)",
+    "CREATE INDEX ON external_sign_tokens USING btree (project_itp_id)",
+    "CREATE INDEX ON external_sign_tokens USING btree (signoff_role_id)",
+    "CREATE UNIQUE INDEX ON external_sign_tokens USING btree (id)",
+    "CREATE UNIQUE INDEX ON external_sign_tokens USING btree (public_id)",
+    "CREATE UNIQUE INDEX ON external_sign_tokens USING btree (token_hash)"
+   ],
+   "triggers": []
+  },
+  "findings": {
+   "checks": [],
+   "columns": {
+    "ai_suggestion_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "description": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "discipline": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(40)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "inspection_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "location_ref": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "priority": {
+     "default": "'medium'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(10)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "resolution_notes": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "resolved_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "resolved_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "status": {
+     "default": "'open'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "title": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "ai_suggestion_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "ai_suggestions"
+    },
+    {
+     "columns": [
+      "inspection_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "inspections"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON findings USING btree (inspection_id)",
+    "CREATE UNIQUE INDEX ON findings USING btree (ai_suggestion_id) WHERE (ai_suggestion_id IS NOT NULL)",
+    "CREATE UNIQUE INDEX ON findings USING btree (id)",
+    "CREATE UNIQUE INDEX ON findings USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON findings FOR EACH ROW EXECUTE FUNCTION vri_guard_finding_delete()"
+   ]
+  },
+  "inspection_amendments": {
+   "checks": [
+    "CHECK ((char_length((digest)::text) = 64))",
+    "CHECK ((char_length(btrim(reason)) > 0))"
+   ],
+   "columns": {
+    "digest": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(64)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "inspection_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "reason": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "reopened_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "reopened_by": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "reopened_by_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signed_off_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "signed_off_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signed_version": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "jsonb"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "inspection_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "inspections"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON inspection_amendments USING btree (inspection_id)",
+    "CREATE UNIQUE INDEX ON inspection_amendments USING btree (id)",
+    "CREATE UNIQUE INDEX ON inspection_amendments USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON inspection_amendments FOR EACH ROW EXECUTE FUNCTION vri_guard_amendment_delete()",
+    "CREATE TRIGGER BEFORE UPDATE ON inspection_amendments FOR EACH ROW EXECUTE FUNCTION vri_guard_amendment_update()"
+   ]
+  },
+  "inspection_pins": {
+   "checks": [],
+   "columns": {
+    "carried_from_pin_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "created_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "discipline_data": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "drawing_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "finding_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "itp_item_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "label": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "notes": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "page_number": {
+     "default": "1",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "position_check": {
+     "default": "false",
+     "nullable": false,
+     "sequence": false,
+     "type": "boolean"
+    },
+    "position_confirmed_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "position_confirmed_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "status": {
+     "default": "'not_started'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "tag_number": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(100)"
+    },
+    "x_pct": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "numeric(6,3)"
+    },
+    "y_pct": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "numeric(6,3)"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "carried_from_pin_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "inspection_pins"
+    },
+    {
+     "columns": [
+      "drawing_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "drawings"
+    },
+    {
+     "columns": [
+      "finding_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "findings"
+    },
+    {
+     "columns": [
+      "itp_item_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_items"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON inspection_pins USING btree (carried_from_pin_id)",
+    "CREATE INDEX ON inspection_pins USING btree (drawing_id)",
+    "CREATE INDEX ON inspection_pins USING btree (finding_id)",
+    "CREATE INDEX ON inspection_pins USING btree (itp_item_id)",
+    "CREATE UNIQUE INDEX ON inspection_pins USING btree (id)",
+    "CREATE UNIQUE INDEX ON inspection_pins USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON inspection_pins FOR EACH ROW EXECUTE FUNCTION vri_guard_pin_delete()"
+   ]
+  },
+  "inspection_reports": {
+   "checks": [],
+   "columns": {
+    "ai_suggestion_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "file_size": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "bigint"
+    },
+    "filename": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "finding_count": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "generated_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "inspection_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "photo_count": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "s3_key": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "summary": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "version": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "ai_suggestion_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "ai_suggestions"
+    },
+    {
+     "columns": [
+      "inspection_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "inspections"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON inspection_reports USING btree (inspection_id)",
+    "CREATE UNIQUE INDEX ON inspection_reports USING btree (id)",
+    "CREATE UNIQUE INDEX ON inspection_reports USING btree (inspection_id, version)",
+    "CREATE UNIQUE INDEX ON inspection_reports USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "inspections": {
+   "checks": [],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "inspection_status": {
+     "default": "'open'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "inspection_type": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(30)"
+    },
+    "inspector": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "notes": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "signed_off_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "signed_off_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "status": {
+     "default": "'open'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "title": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON inspections USING btree (project_id)",
+    "CREATE UNIQUE INDEX ON inspections USING btree (id)",
+    "CREATE UNIQUE INDEX ON inspections USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON inspections FOR EACH ROW EXECUTE FUNCTION vri_guard_inspection_delete()"
+   ]
+  },
+  "itp_item_comments": {
+   "checks": [
+    "CHECK ((char_length(btrim(body)) > 0))"
+   ],
+   "columns": {
+    "author": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "author_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "body": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "itp_item_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "itp_item_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_items"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON itp_item_comments USING btree (itp_item_id)",
+    "CREATE UNIQUE INDEX ON itp_item_comments USING btree (id)",
+    "CREATE UNIQUE INDEX ON itp_item_comments USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON itp_item_comments FOR EACH ROW EXECUTE FUNCTION vri_guard_comment_delete()",
+    "CREATE TRIGGER BEFORE UPDATE ON itp_item_comments FOR EACH ROW EXECUTE FUNCTION vri_guard_comment_update()"
+   ]
+  },
+  "itp_item_required_roles": {
+   "checks": [],
+   "columns": {
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "itp_item_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "signoff_role_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "itp_item_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_items"
+    },
+    {
+     "columns": [
+      "signoff_role_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "signoff_roles"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON itp_item_required_roles USING btree (itp_item_id)",
+    "CREATE INDEX ON itp_item_required_roles USING btree (signoff_role_id)",
+    "CREATE UNIQUE INDEX ON itp_item_required_roles USING btree (id)",
+    "CREATE UNIQUE INDEX ON itp_item_required_roles USING btree (itp_item_id, signoff_role_id)",
+    "CREATE UNIQUE INDEX ON itp_item_required_roles USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "itp_items": {
+   "checks": [],
+   "columns": {
+    "acceptance_criteria": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "approved_label": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(60)"
+    },
+    "classification": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "conditions": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "element_name": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "exception_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "exception_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "exception_by_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "exception_reason": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "exception_value": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "limit_blocking": {
+     "default": "false",
+     "nullable": false,
+     "sequence": false,
+     "type": "boolean"
+    },
+    "measured_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "measured_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "measured_by_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "measured_entry": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "measured_unit": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(40)"
+    },
+    "measured_value": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "notes": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "photo_required": {
+     "default": "false",
+     "nullable": false,
+     "sequence": false,
+     "type": "boolean"
+    },
+    "photo_set": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "project_itp_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "record_required": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "reference_doc": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "requirement": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "result_recorded_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "result_recorded_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "result_recorded_by_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "result_scale": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "section": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "sort_order": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "status": {
+     "default": "'pending'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "value_max": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "double precision"
+    },
+    "value_min": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "double precision"
+    },
+    "value_required": {
+     "default": "false",
+     "nullable": false,
+     "sequence": false,
+     "type": "boolean"
+    },
+    "value_type": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(10)"
+    },
+    "value_unit": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(40)"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "project_itp_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_itps"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON itp_items USING btree (project_itp_id)",
+    "CREATE UNIQUE INDEX ON itp_items USING btree (id)",
+    "CREATE UNIQUE INDEX ON itp_items USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON itp_items FOR EACH ROW EXECUTE FUNCTION vri_guard_itp_item_delete()"
+   ]
+  },
+  "itp_sign_packs": {
+   "checks": [
+    "CHECK ((num_nonnulls(project_itp_id, area_id) = 1))"
+   ],
+   "columns": {
+    "area_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "content_hash": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(64)"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "file_size": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "filename": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "generated_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "project_itp_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "s3_key": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "signature_count": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "version": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "area_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_areas"
+    },
+    {
+     "columns": [
+      "project_itp_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_itps"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON itp_sign_packs USING btree (area_id)",
+    "CREATE INDEX ON itp_sign_packs USING btree (project_itp_id)",
+    "CREATE UNIQUE INDEX ON itp_sign_packs USING btree (area_id, version) WHERE (area_id IS NOT NULL)",
+    "CREATE UNIQUE INDEX ON itp_sign_packs USING btree (id)",
+    "CREATE UNIQUE INDEX ON itp_sign_packs USING btree (project_itp_id, version) WHERE (project_itp_id IS NOT NULL)",
+    "CREATE UNIQUE INDEX ON itp_sign_packs USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "itp_signatures": {
+   "checks": [],
+   "columns": {
+    "external_token_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "gps_lat": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "numeric(9,6)"
+    },
+    "gps_lng": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "numeric(9,6)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "itp_item_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "method": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "party": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "project_itp_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "review_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "role_name": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signature_s3_key": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "signed_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "signer_email": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signer_name": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signer_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signoff_role_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "weather": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "jsonb"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "external_token_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "external_sign_tokens"
+    },
+    {
+     "columns": [
+      "itp_item_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_items"
+    },
+    {
+     "columns": [
+      "project_itp_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_itps"
+    },
+    {
+     "columns": [
+      "review_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "sign_reviews"
+    },
+    {
+     "columns": [
+      "signoff_role_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "signoff_roles"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON itp_signatures USING btree (external_token_id)",
+    "CREATE INDEX ON itp_signatures USING btree (itp_item_id)",
+    "CREATE INDEX ON itp_signatures USING btree (project_itp_id)",
+    "CREATE INDEX ON itp_signatures USING btree (review_id)",
+    "CREATE INDEX ON itp_signatures USING btree (signoff_role_id)",
+    "CREATE UNIQUE INDEX ON itp_signatures USING btree (id)",
+    "CREATE UNIQUE INDEX ON itp_signatures USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "itp_templates": {
+   "checks": [],
+   "columns": {
+    "body": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "created_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "created_by_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "description": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "name": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "status": {
+     "default": "'draft'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "template_key": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "version": {
+     "default": "1",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    }
+   },
+   "foreign_keys": [],
+   "indexes": [
+    "CREATE INDEX ON itp_templates USING btree (template_key)",
+    "CREATE UNIQUE INDEX ON itp_templates USING btree (id)",
+    "CREATE UNIQUE INDEX ON itp_templates USING btree (public_id)",
+    "CREATE UNIQUE INDEX ON itp_templates USING btree (template_key, version)"
+   ],
+   "triggers": []
+  },
+  "photos": {
+   "checks": [
+    "CHECK (((shot_slot IS NULL) OR ((itp_item_id IS NOT NULL) AND ((shot_slot)::text = ANY ((ARRAY['context'::character varying, 'intermediate'::character varying, 'closeup'::character varying])::text[])))))",
+    "CHECK (((verified_at IS NULL) OR ((sha256 IS NOT NULL) AND (file_size > 0))))",
+    "CHECK ((num_nonnulls(inspection_id, itp_item_id) = 1))"
+   ],
+   "columns": {
+    "ai_suggestion_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "captured_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "category": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(30)"
+    },
+    "content_type": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(100)"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "defect_tags": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "file_size": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "filename": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "finding_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "inspection_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "itp_item_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "s3_key": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "severity": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(10)"
+    },
+    "sha256": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(64)"
+    },
+    "shot_slot": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "tags_confirmed_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "tags_confirmed_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "upload_key": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "uploaded_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "verification_error": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "verified_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "ai_suggestion_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "ai_suggestions"
+    },
+    {
+     "columns": [
+      "finding_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "findings"
+    },
+    {
+     "columns": [
+      "inspection_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "inspections"
+    },
+    {
+     "columns": [
+      "itp_item_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_items"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON photos USING btree (finding_id)",
+    "CREATE INDEX ON photos USING btree (inspection_id)",
+    "CREATE INDEX ON photos USING btree (itp_item_id)",
+    "CREATE UNIQUE INDEX ON photos USING btree (id)",
+    "CREATE UNIQUE INDEX ON photos USING btree (itp_item_id, sha256) WHERE ((itp_item_id IS NOT NULL) AND (sha256 IS NOT NULL))",
+    "CREATE UNIQUE INDEX ON photos USING btree (public_id)",
+    "CREATE UNIQUE INDEX ON photos USING btree (upload_key)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON photos FOR EACH ROW EXECUTE FUNCTION vri_guard_photo_delete()"
+   ]
+  },
+  "project_areas": {
+   "checks": [],
+   "columns": {
+    "area_type": {
+     "default": "'other'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "created_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "name": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "parent_area_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "sort_order": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "parent_area_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_areas"
+    },
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON project_areas USING btree (parent_area_id)",
+    "CREATE INDEX ON project_areas USING btree (project_id)",
+    "CREATE UNIQUE INDEX ON project_areas USING btree (id)",
+    "CREATE UNIQUE INDEX ON project_areas USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON project_areas FOR EACH ROW EXECUTE FUNCTION vri_guard_area_delete()"
+   ]
+  },
+  "project_itps": {
+   "checks": [],
+   "columns": {
+    "area_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "body": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "created_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "pack_s3_key": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "pack_version": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "seq": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "status": {
+     "default": "'not_started'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "template_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "template_version": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "title": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "area_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "project_areas"
+    },
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    },
+    {
+     "columns": [
+      "template_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "itp_templates"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON project_itps USING btree (area_id)",
+    "CREATE INDEX ON project_itps USING btree (project_id)",
+    "CREATE INDEX ON project_itps USING btree (template_id)",
+    "CREATE UNIQUE INDEX ON project_itps USING btree (id)",
+    "CREATE UNIQUE INDEX ON project_itps USING btree (project_id, seq)",
+    "CREATE UNIQUE INDEX ON project_itps USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON project_itps FOR EACH ROW EXECUTE FUNCTION vri_guard_project_itp_delete()"
+   ]
+  },
+  "project_members": {
+   "checks": [],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "invited_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "role": {
+     "default": "'inspector'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "user_email": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "user_sub": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON project_members USING btree (project_id)",
+    "CREATE INDEX ON project_members USING btree (user_email)",
+    "CREATE INDEX ON project_members USING btree (user_sub)",
+    "CREATE UNIQUE INDEX ON project_members USING btree (id)",
+    "CREATE UNIQUE INDEX ON project_members USING btree (project_id, user_email)",
+    "CREATE UNIQUE INDEX ON project_members USING btree (project_id, user_sub) WHERE (user_sub IS NOT NULL)",
+    "CREATE UNIQUE INDEX ON project_members USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "projects": {
+   "checks": [],
+   "columns": {
+    "client": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "code": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "created_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "location": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "name": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "status": {
+     "default": "'active'::character varying",
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "updated_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    }
+   },
+   "foreign_keys": [],
+   "indexes": [
+    "CREATE UNIQUE INDEX ON projects USING btree (id)",
+    "CREATE UNIQUE INDEX ON projects USING btree (public_id)"
+   ],
+   "triggers": [
+    "CREATE TRIGGER BEFORE DELETE ON projects FOR EACH ROW EXECUTE FUNCTION vri_guard_project_delete()"
+   ]
+  },
+  "public_itp_generations": {
+   "checks": [
+    "CHECK (((email IS NULL) OR (email_consent_at IS NOT NULL)))",
+    "CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'failed'::character varying])::text[])))"
+   ],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "draft": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "email": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "email_consent_at": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "error": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "text"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "input_tokens": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "model": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(100)"
+    },
+    "output_tokens": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "pdf_s3_key": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(512)"
+    },
+    "prompt_version": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(40)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "scope": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "status": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "system_prompt": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "user_agent": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "user_prompt": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "text"
+    },
+    "visitor_key": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(64)"
+    }
+   },
+   "foreign_keys": [],
+   "indexes": [
+    "CREATE INDEX ON public_itp_generations USING btree (created_at)",
+    "CREATE INDEX ON public_itp_generations USING btree (visitor_key)",
+    "CREATE UNIQUE INDEX ON public_itp_generations USING btree (id)",
+    "CREATE UNIQUE INDEX ON public_itp_generations USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "sign_reviews": {
+   "checks": [
+    "CHECK ((char_length((digest)::text) = 64))"
+   ],
+   "columns": {
+    "content": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "jsonb"
+    },
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "digest": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(64)"
+    },
+    "external_token_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "line_count": {
+     "default": "0",
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "method": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "reviewed_by": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "role_name": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signoff_role_id": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "integer"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "external_token_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "external_sign_tokens"
+    },
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    },
+    {
+     "columns": [
+      "signoff_role_id"
+     ],
+     "on_delete": "SET NULL",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "signoff_roles"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON sign_reviews USING btree (external_token_id)",
+    "CREATE INDEX ON sign_reviews USING btree (project_id)",
+    "CREATE INDEX ON sign_reviews USING btree (signoff_role_id)",
+    "CREATE UNIQUE INDEX ON sign_reviews USING btree (id)",
+    "CREATE UNIQUE INDEX ON sign_reviews USING btree (public_id)"
+   ],
+   "triggers": []
+  },
+  "signoff_roles": {
+   "checks": [],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "party": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "project_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "role_name": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    },
+    "signer_email": {
+     "default": null,
+     "nullable": true,
+     "sequence": false,
+     "type": "character varying(255)"
+    }
+   },
+   "foreign_keys": [
+    {
+     "columns": [
+      "project_id"
+     ],
+     "on_delete": "CASCADE",
+     "ref_columns": [
+      "id"
+     ],
+     "references": "projects"
+    }
+   ],
+   "indexes": [
+    "CREATE INDEX ON signoff_roles USING btree (project_id)",
+    "CREATE UNIQUE INDEX ON signoff_roles USING btree (id)",
+    "CREATE UNIQUE INDEX ON signoff_roles USING btree (project_id, role_name)",
+    "CREATE UNIQUE INDEX ON signoff_roles USING btree (public_id)"
+   ],
+   "triggers": []
+  }
+ }
+}

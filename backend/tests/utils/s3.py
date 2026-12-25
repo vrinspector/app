@@ -56,6 +56,16 @@ class FakeS3:
         self.objects[Key] = (bytes(Body), ContentType)
         return {}
 
+    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        from botocore.exceptions import ClientError
+
+        assert Bucket
+        if self.get_error:
+            raise ClientError({"Error": {"Code": self.get_error}}, "HeadObject")
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": len(self.objects[Key][0])}
+
     def get_object(self, Bucket: str, Key: str) -> dict[str, Any]:
         from botocore.exceptions import ClientError
 

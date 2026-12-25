@@ -917,7 +917,12 @@ def test_powersync_publication_migration(legacy_db: str) -> None:
     assert "ai_suggestions" not in tables
     assert len(tables) == 11
     assert _scalar(legacy_db, "SELECT count(*) FROM findings") == before
-    # A publication left behind with another table list is reset, not doubled.
+    # The app marks the publication it made (increment 27).
+    assert _scalar(
+        legacy_db,
+        "SELECT obj_description(oid, 'pg_publication') FROM pg_publication "
+        "WHERE pubname = 'powersync'",
+    ) == ("vr-inspector: created by migration a1f6c3d9e715")
     engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
@@ -935,7 +940,14 @@ def test_powersync_publication_migration(legacy_db: str) -> None:
     engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
+            # The app's own publication left with another table list is reset,
+            # not doubled. (Someone else's is never touched:
+            # tests/test_preflight.py.)
             conn.exec_driver_sql("CREATE PUBLICATION powersync FOR TABLE projects")
+            conn.exec_driver_sql(
+                "COMMENT ON PUBLICATION powersync IS "
+                "'vr-inspector: created by migration a1f6c3d9e715'"
+            )
     finally:
         engine.dispose()
     assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
@@ -1188,9 +1200,7 @@ def test_measurement_migration_is_additive_and_guarded(legacy_db: str) -> None:
     engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as conn:
-            itp = conn.exec_driver_sql(
-                "SELECT count(*) FROM itp_items"
-            ).scalar()
+            itp = conn.exec_driver_sql("SELECT count(*) FROM itp_items").scalar()
             if not itp:
                 project = conn.exec_driver_sql(
                     "SELECT id FROM projects LIMIT 1"

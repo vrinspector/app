@@ -400,10 +400,15 @@ publication `powersync` that the PowerSync service replicates from, for
 exactly the tables `powersync/sync-config.yaml` syncs: `projects`,
 `project_members`, `inspections`, `findings`, `photos`, `drawings`,
 `inspection_pins`, `project_areas`, `project_itps`, `itp_items`,
-`signoff_roles`. Upgrade creates it or resets its table list (idempotent);
-when the migrating role lacks the privilege it logs a warning and the
-migration still succeeds (the owner creates it at RG-3, see
-`powersync/README.md`). Downgrade drops it. Logical replication itself
+`signoff_roles`. Upgrade creates it and marks it with the comment
+`vr-inspector: created by migration a1f6c3d9e715`; a marked publication has its
+table list reset (idempotent). Since increment 27 a `powersync` publication
+**without** the mark is someone else's and is left exactly as it is (warning in
+the migration log, error in `python -m app.preflight`). When the migrating role
+lacks the privilege it logs a warning and the migration still succeeds (the
+owner creates it at RG-3, see `powersync/README.md`); the preflight then
+reports the publication as missing. Downgrade drops it only if it carries the
+mark. Logical replication itself
 (`wal_level = logical`, RDS `rds.logical_replication = 1`) and the
 replication role are server settings, not migrations. A test keeps the
 migration's table list, the sync config and the models in step
