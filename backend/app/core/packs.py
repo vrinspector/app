@@ -42,12 +42,14 @@ from sqlmodel import Session, col, select
 from app.api.itp_state import (
     ItemState,
     ItpState,
+    exception_current,
     load_itp_states,
     out_of_tolerance,
     result_label,
 )
 from app.core.config import settings
 from app.core.evidence import read_evidence
+from app.core.measure import tolerance_text
 from app.core.reports import html_to_pdf, thumbnail_data_uri
 from app.core.storage import storage
 from app.models import (
@@ -178,9 +180,20 @@ def _line_data(number: int, line: ItemState, photos: list[Photo]) -> dict[str, A
         "status": item.status,
         "result": result_label(item)
         or LINE_STATUS_LABELS.get(item.status, item.status),
-        "measured_value": item.measured_value,
-        "value_unit": item.value_unit,
+        # Increment 26: the reading as typed (decimal places and unit kept),
+        # the limit, and the written exception that covers it, if any.
+        "measured_value": item.measured_entry or item.measured_value,
+        "value_unit": item.measured_unit or item.value_unit,
         "out_of_tolerance": out_of_tolerance(item),
+        "tolerance": tolerance_text(item.value_min, item.value_max, item.value_unit),
+        "measured_by": item.measured_by,
+        "exception": {
+            "reason": item.exception_reason,
+            "by": item.exception_by,
+            "at": _iso(item.exception_at),
+        }
+        if exception_current(item)
+        else None,
         "notes": item.notes,
         "conditions": item.conditions,
         "roles": [r.role_name for r in line.roles],

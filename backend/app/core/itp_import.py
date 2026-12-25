@@ -36,6 +36,8 @@ from xml.etree import ElementTree
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.measure import MeasureError, parse_us_number
+
 Classification = Literal["H", "W", "R", "I"]
 Party = Literal["contractor", "client", "engineer"]
 ValueType = Literal["none", "number", "text"]
@@ -96,6 +98,12 @@ class ImportLine(BaseModel):
     photo_required: bool = False
     value_type: ValueType = "none"
     unit: str | None = Field(default=None, max_length=40)
+    # Increment 26: the limits as written in the document, in the US format
+    # ("1,250.5"). Checked when the template is saved, by the one template
+    # reader; a limit the AI read that is not a US number is cleared with a
+    # note (``clear_unreadable_limits``), never guessed.
+    min_value: str | None = Field(default=None, max_length=40)
+    max_value: str | None = Field(default=None, max_length=40)
 
     @field_validator("title", mode="before")
     @classmethod
@@ -123,6 +131,15 @@ class ImportLine(BaseModel):
     @field_validator("unit", mode="before")
     @classmethod
     def _unit(cls, value: Any) -> str | None:
+        return _clean_or_none(value, 40)
+
+    @field_validator("min_value", "max_value", mode="before")
+    @classmethod
+    def _limit(cls, value: Any) -> str | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int | float):
+            return repr(value) if isinstance(value, float) else str(value)
         return _clean_or_none(value, 40)
 
     @field_validator("roles", mode="before")
@@ -192,6 +209,35 @@ class ItpImportDraft(BaseModel):
     @property
     def line_count(self) -> int:
         return sum(len(section.lines) for section in self.sections)
+
+    def clear_unreadable_limits(self) -> ItpImportDraft:
+        """Increment 26: an AI-read limit that is not a US number is cleared
+        and listed in the notes, so the inspector enters it; never guessed.
+        Only for what the AI sent — a limit the inspector typed is checked
+        (and refused with an example) when the template is saved."""
+        cleared: list[str] = []
+        for section in self.sections:
+            for line in section.lines:
+                for key in ("min_value", "max_value"):
+                    raw = getattr(line, key)
+                    if raw is None:
+                        continue
+                    if line.value_type != "number":
+                        setattr(line, key, None)
+                        continue
+                    try:
+                        parse_us_number(raw)
+                    except MeasureError:
+                        setattr(line, key, None)
+                        cleared.append(f"“{raw}” ({line.title[:40]})")
+        if cleared:
+            note = (
+                "Limits not read as US numbers were left blank — enter them: "
+                + ", ".join(cleared[:4])
+                + ("…" if len(cleared) > 4 else "")
+            )
+            self.notes = [*self.notes, note[:300]][-12:]
+        return self
 
     def tidy(self) -> ItpImportDraft:
         """Drop empty sections, give every role a line uses an entry, and fall
@@ -284,6 +330,11 @@ def draft_to_body(draft: ItpImportDraft, *, name: str) -> dict[str, Any]:
                 element["photoRequired"] = True
             if line.value_type != "none" and line.unit:
                 element["unit"] = line.unit
+            if line.value_type == "number":
+                if line.min_value:
+                    element["min"] = line.min_value
+                if line.max_value:
+                    element["max"] = line.max_value
             elements.append(element)
         pages.append(
             {

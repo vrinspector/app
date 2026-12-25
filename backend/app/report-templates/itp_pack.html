@@ -169,7 +169,9 @@
         </td>
         <td>
           <div class="result {{ line.status }}">{{ line.result }}</div>
-          {% if line.measured_value %}<div>{{ line.measured_value }}{% if line.value_unit %} {{ line.value_unit }}{% endif %}{% if line.out_of_tolerance %} <span class="oot">out of tolerance</span>{% endif %}</div>{% endif %}
+          {% if line.measured_value %}<div>{{ line.measured_value }}{% if line.value_unit %} {{ line.value_unit }}{% endif %}{% if line.out_of_tolerance %} <span class="oot">out of tolerance</span>{% endif %}</div>
+          {% if line.tolerance %}<div class="crit">Required {{ line.tolerance }}{% if line.measured_by %} · reading by {{ line.measured_by }}{% endif %}</div>{% endif %}{% endif %}
+          {% if line.exception %}<div class="cond"><b>Exception</b> approved by {{ line.exception.by }} · {{ line.exception.at|dt }}: {{ line.exception.reason }}</div>{% endif %}
           {% if line.conditions %}<div class="cond"><b>Conditions:</b> {{ line.conditions }}</div>{% endif %}
           {% if line.notes %}<div class="note">{{ line.notes }}</div>{% endif %}
         </td>

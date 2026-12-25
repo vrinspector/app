@@ -47,6 +47,7 @@ import {
   type Letter,
   VALUE_OPTIONS,
 } from "@/lib/itpImport"
+import { parseUsNumber } from "@/lib/measure"
 import { itpKeys } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { extractErrorMessage } from "@/utils"
@@ -696,6 +697,25 @@ function LineEditor({
           />
         </div>
       </div>
+      {valueType === "number" ? (
+        <div
+          className="grid grid-cols-2 gap-2"
+          data-testid="import-line-limits"
+        >
+          <LimitInput
+            label={`Line ${number} minimum`}
+            placeholder="min, e.g. 1,250.5"
+            value={line.min_value ?? null}
+            onChange={(min_value) => onChange({ min_value })}
+          />
+          <LimitInput
+            label={`Line ${number} maximum`}
+            placeholder="max"
+            value={line.max_value ?? null}
+            onChange={(max_value) => onChange({ max_value })}
+          />
+        </div>
+      ) : null}
       <Input
         aria-label={`Line ${number} acceptance criteria`}
         value={line.acceptance_criteria ?? ""}
@@ -757,5 +777,41 @@ function LineEditor({
         </span>
       </div>
     </li>
+  )
+}
+
+/** Increment 26: a limit typed the US way; "1,5" is flagged, never guessed. */
+function LimitInput({
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  label: string
+  placeholder: string
+  value: string | null
+  onChange: (value: string | null) => void
+}) {
+  const parsed = value?.trim() ? parseUsNumber(value) : null
+  const problem = parsed && !parsed.ok ? parsed.message : null
+  return (
+    <div className="flex flex-col gap-1">
+      <Input
+        aria-label={label}
+        value={value ?? ""}
+        maxLength={40}
+        inputMode="decimal"
+        onChange={(event) => onChange(event.target.value || null)}
+        placeholder={placeholder}
+        aria-invalid={problem !== null}
+        className={problem ? "border-destructive" : undefined}
+        data-testid="import-line-limit"
+      />
+      {problem ? (
+        <p className="text-xs text-status-critical-fg" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </div>
   )
 }

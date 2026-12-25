@@ -60,6 +60,7 @@ from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import (
     ItpState,
     digest_of,
+    exception_current,
     load_itp_states,
     out_of_tolerance,
     result_label,
@@ -765,6 +766,12 @@ def _sign_documents(
                     measured_value=item.measured_value,
                     value_unit=item.value_unit,
                     out_of_tolerance=out_of_tolerance(item),
+                    measured_entry=item.measured_entry,
+                    exception_reason=item.exception_reason
+                    if exception_current(item)
+                    else None,
+                    exception_by=item.exception_by if exception_current(item) else None,
+                    exception_at=item.exception_at if exception_current(item) else None,
                     notes=item.notes,
                     conditions=item.conditions,
                     acceptance_criteria=item.acceptance_criteria,

@@ -170,6 +170,9 @@ export function ItpItemRow({
   const failed = item.status === "fail"
   const gap = evidenceGap(item)
   const needsPhoto = gap !== null
+  // Increment 26 (decision B): a required reading, or a reading outside a
+  // blocking limit without a written exception, stops Pass.
+  const readingBlocks = !!item.reading_problem
   const signedRoleIds = new Set(item.signatures.map((s) => s.signoff_role_id))
   const isRelease = item.result_scale === "release"
   const release = isRelease ? releaseChoice(item) : null
@@ -284,12 +287,14 @@ export function ItpItemRow({
                   disabled={
                     !canRecord ||
                     update.isPending ||
-                    (approval && !active && needsPhoto)
+                    (approval && !active && (needsPhoto || readingBlocks))
                   }
                   title={
                     approval && !active && gap
                       ? `${gap} before this line can be approved`
-                      : undefined
+                      : approval && !active && readingBlocks
+                        ? (item.reading_problem ?? undefined)
+                        : undefined
                   }
                   onClick={() => chooseRelease(result.value)}
                   data-testid={`itp-release-${result.value}`}
@@ -325,12 +330,16 @@ export function ItpItemRow({
                   disabled={
                     !canRecord ||
                     update.isPending ||
-                    (result.value === "pass" && !active && needsPhoto)
+                    (result.value === "pass" &&
+                      !active &&
+                      (needsPhoto || readingBlocks))
                   }
                   title={
                     result.value === "pass" && !active && gap
                       ? `${gap} before this line can pass`
-                      : undefined
+                      : result.value === "pass" && !active && readingBlocks
+                        ? (item.reading_problem ?? undefined)
+                        : undefined
                   }
                   onClick={() =>
                     update.mutate({ status: active ? "pending" : result.value })
@@ -460,7 +469,12 @@ export function ItpItemRow({
         ) : null}
 
         {blocked && !item.measured_value ? null : (
-          <MeasuredValue item={item} canRecord={canRecord} onSaved={refresh} />
+          <MeasuredValue
+            item={item}
+            canRecord={canRecord}
+            onSaved={refresh}
+            userEmail={who.email}
+          />
         )}
 
         <LinePhotos item={item} canAdd={canRecord} onChanged={refresh} />
@@ -521,7 +535,7 @@ export function ItpItemRow({
                 itp.status !== "voided" &&
                 !blocked &&
                 (item.status === "na" ||
-                  (item.status === "pass" && !needsPhoto))
+                  (item.status === "pass" && !needsPhoto && !readingBlocks))
               return (
                 <li key={role.id} className="flex flex-wrap items-center gap-2">
                   <span className="text-muted-foreground">

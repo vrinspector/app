@@ -105,3 +105,44 @@ describe("ITP import draft (increment 16)", () => {
     expect(emptySection().lines).toHaveLength(1)
   })
 })
+
+describe("ITP import limits (increment 26)", () => {
+  const withLimits = (min: string | null, max: string | null) => {
+    const d = draft()
+    const gauge = d.sections?.[0].lines?.[2]
+    if (gauge) Object.assign(gauge, { min_value: min, max_value: max })
+    return d
+  }
+
+  it("keeps US-format limits as typed and reads them exactly", () => {
+    for (const entry of ["1,250.5", "1250.5"]) {
+      const body = draftToBody(withLimits(entry, "1,300"), "Pipe test")
+      const pages = body.pages as { elements: Record<string, unknown>[] }[]
+      expect(pages[0].elements[2]).toMatchObject({ min: entry, max: "1,300" })
+      expect(checkDraft(withLimits(entry, "1,300"), "Pipe test").ok).toBe(true)
+      const parsed = parseTemplateBody(body)
+      expect(parsed.items[2].min).toBe(1250.5)
+      expect(parsed.items[2].max).toBe(1300)
+    }
+  })
+
+  it.each(["1,5", "12,34"])("refuses %s on save, never guessing", (entry) => {
+    const check = checkDraft(withLimits(entry, null), "Pipe test")
+    expect(check.ok).toBe(false)
+    if (!check.ok) {
+      expect(check.error).toContain(`“${entry}”`)
+      expect(check.error).toContain("not guessed")
+    }
+  })
+
+  it("puts limits only on number lines", () => {
+    const d = withLimits("3", "4")
+    const gauge = d.sections?.[0].lines?.[2]
+    if (gauge) gauge.value_type = "text"
+    const pages = draftToBody(d, "x").pages as {
+      elements: Record<string, unknown>[]
+    }[]
+    expect(pages[0].elements[2].min).toBeUndefined()
+    expect(emptyLine()).toMatchObject({ min_value: null, max_value: null })
+  })
+})

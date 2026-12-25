@@ -51,6 +51,8 @@ export function emptyLine(): ImportLine {
     photo_required: false,
     value_type: "none",
     unit: null,
+    min_value: null,
+    max_value: null,
   }
 }
 
@@ -108,6 +110,12 @@ export function draftToBody(
       if (line.photo_required) element.photoRequired = true
       if (valueType !== "none" && clean(line.unit))
         element.unit = clean(line.unit)
+      // Increment 26: limits go into the body as typed; the template reader
+      // applies the US-number rule (and refuses "1,5" with an example).
+      if (valueType === "number") {
+        if (clean(line.min_value)) element.min = clean(line.min_value)
+        if (clean(line.max_value)) element.max = clean(line.max_value)
+      }
       return element
     })
     return {

@@ -274,10 +274,13 @@ def test_measured_values(client: TestClient, tenant: FakeTenant) -> None:
     r = put("cover", {"measured_value": " 2.50 ", "status": "pass"})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["measured_value"] == "2.5" and body["out_of_tolerance"] is False
+    # Increment 26: decimal places are kept; the entry is kept as typed.
+    assert body["measured_value"] == "2.50" and body["out_of_tolerance"] is False
+    assert body["measured_entry"] == "2.50"
     assert body["status"] == "pass"
     r = put("cover", {"measured_value": "1,250"})
     assert r.json()["measured_value"] == "1250" and r.json()["out_of_tolerance"]
+    assert r.json()["measured_entry"] == "1,250"
     assert put("cover", {"measured_value": "1.25"}).json()["out_of_tolerance"]
     r = put("cover", {"measured_value": ""})
     assert r.json()["measured_value"] is None and r.json()["out_of_tolerance"] is None

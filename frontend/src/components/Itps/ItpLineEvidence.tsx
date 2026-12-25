@@ -5,6 +5,7 @@ import {
   Camera,
   CheckCircle2,
   ClipboardList,
+  FileSignature,
   ImagePlus,
   Loader2,
   RotateCcw,
@@ -31,6 +32,7 @@ import { Input } from "@/components/ui/input"
 import useCustomToast from "@/hooks/useCustomToast"
 import { useItpPhotoUpload } from "@/hooks/useItpPhotoUpload"
 import { formatMeasured, THREE_SHOT_SLOTS, toleranceLabel } from "@/lib/itp"
+import { parseUsNumber } from "@/lib/measure"
 import {
   isItpItemPhoto,
   type QueuedPhotoMeta,
@@ -39,6 +41,7 @@ import {
 import { itpKeys } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { extractErrorMessage } from "@/utils"
+import { ReadingExceptionDialog } from "./ReadingExceptionDialog"
 
 /*
  * Increment 13.6 — what a line asks for and the evidence that answers it.
@@ -105,15 +108,24 @@ export function MeasuredValue({
   item,
   canRecord,
   onSaved,
+  userEmail,
 }: {
   item: ItpItemPublic
   canRecord: boolean
   onSaved: () => void
+  /** Who is signed in: the person who took a reading cannot approve its exception. */
+  userEmail?: string | null
 }) {
   const id = useId()
   const { showErrorToast } = useCustomToast()
-  const [draft, setDraft] = useState(item.measured_value ?? "")
-  useEffect(() => setDraft(item.measured_value ?? ""), [item.measured_value])
+  const shown = item.measured_entry ?? item.measured_value ?? ""
+  const [draft, setDraft] = useState(shown)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [exceptionOpen, setExceptionOpen] = useState(false)
+  useEffect(() => {
+    setDraft(shown)
+    setProblem(null)
+  }, [shown])
 
   const save = useMutation({
     mutationFn: (value: string | null) =>
@@ -124,7 +136,7 @@ export function MeasuredValue({
     onSuccess: onSaved,
     onError: (error: Error) => {
       showErrorToast(extractErrorMessage(error))
-      setDraft(item.measured_value ?? "")
+      setDraft(shown)
     },
   })
 
@@ -137,20 +149,43 @@ export function MeasuredValue({
   )
   const commit = () => {
     const value = draft.trim()
-    if (value === (item.measured_value ?? "")) return
+    if (value === shown) {
+      setProblem(null)
+      return
+    }
+    // Increment 26: the same US-number rule as the server, before sending.
+    if (value && isNumber) {
+      const parsed = parseUsNumber(value)
+      if (!parsed.ok) {
+        setProblem(parsed.message)
+        return
+      }
+    }
+    setProblem(null)
     save.mutate(value || null)
   }
+  const blocking = item.limit_blocking && item.out_of_tolerance === true
+  const needsException = blocking && !item.exception_current
+  const ownReading =
+    !!userEmail &&
+    !!item.measured_by &&
+    item.measured_by.toLowerCase() === userEmail.toLowerCase()
 
   return (
     <div className="flex flex-col gap-1" data-testid="itp-measured">
       <label
         htmlFor={id}
-        className="flex items-center gap-1.5 text-sm text-muted-foreground"
+        className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground"
       >
         <Ruler className="size-3.5" aria-hidden="true" />
         {isNumber ? "Measured value" : "Recorded value"}
+        {item.value_required ? (
+          <span data-testid="itp-reading-required">· required</span>
+        ) : null}
         {tolerance ? (
-          <span data-testid="itp-tolerance">· required {tolerance}</span>
+          <span data-testid="itp-tolerance">
+            · {item.limit_blocking ? "limit" : "required"} {tolerance}
+          </span>
         ) : null}
       </label>
       {canRecord ? (
@@ -159,8 +194,11 @@ export function MeasuredValue({
             id={id}
             value={draft}
             inputMode={isNumber ? "decimal" : "text"}
-            placeholder={isNumber ? "0.0" : "Enter what was recorded"}
-            onChange={(e) => setDraft(e.target.value)}
+            placeholder={isNumber ? "e.g. 1,250.5" : "Enter what was recorded"}
+            onChange={(e) => {
+              setDraft(e.target.value)
+              if (problem) setProblem(null)
+            }}
             onBlur={commit}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
@@ -170,9 +208,10 @@ export function MeasuredValue({
             }}
             className={cn(
               "h-11 text-base",
-              item.out_of_tolerance && "border-destructive",
+              (item.out_of_tolerance || problem) && "border-destructive",
             )}
-            aria-invalid={item.out_of_tolerance === true}
+            aria-invalid={item.out_of_tolerance === true || problem !== null}
+            aria-describedby={problem ? `${id}-problem` : undefined}
             data-testid="itp-measured-input"
           />
           {item.value_unit ? (
@@ -192,9 +231,30 @@ export function MeasuredValue({
         </div>
       ) : (
         <p className="font-medium" data-testid="itp-measured-readonly">
-          {formatMeasured(item.measured_value, item.value_unit) || "—"}
+          {formatMeasured(
+            item.measured_entry ?? item.measured_value,
+            item.measured_unit ?? item.value_unit,
+          ) || "—"}
         </p>
       )}
+      {problem ? (
+        <p
+          id={`${id}-problem`}
+          role="alert"
+          className="text-sm font-medium text-status-critical-fg"
+          data-testid="itp-measured-problem"
+        >
+          {problem}
+        </p>
+      ) : null}
+      {item.measured_by && item.measured_value ? (
+        <p
+          className="text-xs text-muted-foreground"
+          data-testid="itp-measured-by"
+        >
+          Reading by {item.measured_by}
+        </p>
+      ) : null}
       {item.out_of_tolerance ? (
         <p
           className="flex items-center gap-1.5 text-sm font-medium text-status-critical-fg"
@@ -202,7 +262,49 @@ export function MeasuredValue({
         >
           <AlertTriangle className="size-4" aria-hidden="true" />
           Out of tolerance{tolerance ? ` (required ${tolerance})` : ""}
+          {needsException ? " — blocks Pass without a written exception" : ""}
         </p>
+      ) : null}
+      {blocking && item.exception_current ? (
+        <p
+          className="rounded-md border border-vri-copper/40 bg-vri-copper/10 px-2 py-1 text-sm"
+          data-testid="itp-exception"
+        >
+          <strong>Exception</strong> approved by {item.exception_by}
+          {item.exception_at
+            ? ` on ${new Date(item.exception_at).toLocaleDateString()}`
+            : ""}
+          : {item.exception_reason}
+        </p>
+      ) : null}
+      {needsException && canRecord ? (
+        ownReading ? (
+          <p
+            className="text-sm text-muted-foreground"
+            data-testid="itp-exception-own"
+          >
+            You took this reading, so someone else approves an exception.
+          </p>
+        ) : (
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setExceptionOpen(true)}
+              data-testid="itp-exception-open"
+            >
+              <FileSignature />
+              Approve exception
+            </Button>
+            <ReadingExceptionDialog
+              item={item}
+              open={exceptionOpen}
+              onOpenChange={setExceptionOpen}
+              onSaved={onSaved}
+            />
+          </div>
+        )
       ) : null}
     </div>
   )

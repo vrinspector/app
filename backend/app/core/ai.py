@@ -335,7 +335,9 @@ engineer of record, third-party or testing inspector).
 - photo_required: true only when the document asks for a photo.
 - value_type: number when the line records a measurement (with its unit, US \
 customary as written), text when it records a reading such as a serial \
-number, else none.
+number, else none. min_value / max_value: the limits the document states for \
+a number line, copied exactly as written (e.g. "1,250.5"); leave them empty \
+when the document gives none. Never convert, round or reformat a number.
 - name: the document's title; description: one sentence on its scope.
 - notes: anything you could not read, lines you were unsure of, and any \
 assumption you made (at most 12 short notes).
@@ -365,6 +367,8 @@ _IMPORT_LINE_SCHEMA: dict[str, Any] = {
         "photo_required": {"type": "boolean"},
         "value_type": {"type": "string", "enum": ["none", "number", "text"]},
         "unit": {"type": ["string", "null"]},
+        "min_value": {"type": ["string", "null"]},
+        "max_value": {"type": ["string", "null"]},
     },
     "required": ["title", "classification"],
 }
@@ -741,7 +745,7 @@ class AiService:
             timeout=settings.AI_IMPORT_TIMEOUT_SECONDS,
         )
         try:
-            draft = ItpImportDraft.model_validate(raw).tidy()
+            draft = ItpImportDraft.model_validate(raw).clear_unreadable_limits().tidy()
         except ValidationError as exc:
             raise AiError(
                 "The AI answer could not be read; try clearer pages",
@@ -770,7 +774,7 @@ class AiService:
             timeout=settings.PUBLIC_ITP_TIMEOUT_SECONDS,
         )
         try:
-            draft = ItpImportDraft.model_validate(raw)
+            draft = ItpImportDraft.model_validate(raw).clear_unreadable_limits()
         except ValidationError as exc:
             raise AiError(
                 "The draft could not be read; try again or reword the scope",

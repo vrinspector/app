@@ -26,7 +26,9 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "a4c9e2f7d318"
+HEAD_REVISION = "b6e1d4f9a207"
+# The closed-records revision (increment 25), just below head.
+CLOSED_REVISION = "a4c9e2f7d318"
 # The signature-review revision (increment 24), just below head.
 REVIEW_REVISION = "f8c3a6d1b725"
 # The verified-photo revision (increment 23), just below head.
@@ -1158,5 +1160,62 @@ def test_closed_records_migration_is_additive_and_guarded(legacy_db: str) -> Non
         )
         == 0
     )
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+
+
+def test_measurement_migration_is_additive_and_guarded(legacy_db: str) -> None:
+    """Increment 26: new reading columns; no row changes; downgrade guarded."""
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+    columns = _columns(legacy_db, "itp_items")
+    for name in (
+        "measured_entry",
+        "measured_unit",
+        "measured_by",
+        "measured_by_sub",
+        "measured_at",
+        "exception_reason",
+        "exception_by",
+        "exception_by_sub",
+        "exception_at",
+        "exception_value",
+    ):
+        assert columns[name]["nullable"] is True
+    for name in ("value_required", "limit_blocking"):
+        assert columns[name]["nullable"] is False
+
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            itp = conn.exec_driver_sql(
+                "SELECT count(*) FROM itp_items"
+            ).scalar()
+            if not itp:
+                project = conn.exec_driver_sql(
+                    "SELECT id FROM projects LIMIT 1"
+                ).scalar()
+                itp_id = conn.exec_driver_sql(
+                    "INSERT INTO project_itps (project_id, title, status, body) "
+                    f"VALUES ({project}, 'T', 'in_progress', '{{}}') RETURNING id"
+                ).scalar()
+                conn.exec_driver_sql(
+                    "INSERT INTO itp_items (project_itp_id, requirement, "
+                    f"classification) VALUES ({itp_id}, 'Cover', 'hold')"
+                )
+            conn.exec_driver_sql(
+                "UPDATE itp_items SET measured_entry = '1,250.50' "
+                "WHERE id = (SELECT min(id) FROM itp_items)"
+            )
+            result = run_alembic(legacy_db, "downgrade", CLOSED_REVISION)
+            assert result.returncode != 0
+            assert "Refusing to downgrade b6e1d4f9a207" in (
+                result.stderr + result.stdout
+            )
+            conn.exec_driver_sql("UPDATE itp_items SET measured_entry = NULL")
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", CLOSED_REVISION).returncode == 0
+    assert "measured_entry" not in _columns(legacy_db, "itp_items")
     assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
     assert _material_diffs(legacy_db) == []

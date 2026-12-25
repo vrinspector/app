@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from app.api.itp_state import ItemState, ItpState
+from app.api.itp_state import ItemState, ItpState, reading_problem
 from app.core.config import settings
 from app.core.weather import weather
 from app.models import ExternalSignToken, Project, SignoffRole
@@ -180,6 +180,13 @@ def _where(
         if line.unverified_count:
             return "waiting", "Photo evidence still to be checked"
         return "waiting", "Photo evidence still to be added"
+    if item.status == "pass" and reading_problem(item) is not None:
+        if item.value_required and item.measured_value is None:
+            return "waiting", "The required reading is still to be entered"
+        return (
+            "waiting",
+            "The reading is outside the limit — waiting for a written exception",
+        )
     role = next(r for r in line.roles if r.id == role_id)
     problem = hold_release_problem(line, role, email=signer_email)
     if problem is not None:

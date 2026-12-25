@@ -190,6 +190,22 @@ describe("planRequests", () => {
     ])
   })
 
+  it("sends a queued reading exactly as typed (increment 26)", async () => {
+    const { store } = memoryStore()
+    for (const entry of ["1,250.5", "1250.5", "1.00"]) {
+      const [request] = await planRequests(
+        {
+          table: "itp_items",
+          op: "PATCH",
+          id: "40",
+          opData: { measured_value: entry },
+        },
+        store,
+      )
+      expect(request.body).toEqual({ measured_value: entry })
+    }
+  })
+
   it("deletes with the existing endpoints", async () => {
     const { store } = memoryStore({ "inspections:local-i1": "9" })
     expect(
@@ -270,6 +286,25 @@ describe("uploadChange", () => {
     expect(rejections).toEqual([
       { change, status: 409, detail: "Inspection is signed off" },
     ])
+  })
+
+  it("keeps a refused offline reading with the server's example", async () => {
+    for (const entry of ["1,5", "12,34"]) {
+      const { store, rejections } = memoryStore()
+      const detail =
+        `“${entry}” is not read as a number: in US numbers a comma ` +
+        "separates thousands, so it is not guessed. For a decimal type a " +
+        "point (e.g. 1.5); for thousands use groups of three (e.g. 1,250.5)"
+      const { transport } = fakeApi(() => ({ status: 422, body: { detail } }))
+      const change: QueuedChange = {
+        table: "itp_items",
+        op: "PATCH",
+        id: "40",
+        opData: { measured_value: entry },
+      }
+      expect(await uploadChange(change, transport, store)).toBe("rejected")
+      expect(rejections).toEqual([{ change, status: 422, detail }])
+    }
   })
 
   it("records validation details that are not plain text", async () => {

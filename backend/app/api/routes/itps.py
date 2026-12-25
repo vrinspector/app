@@ -84,13 +84,17 @@ from app.api.authz import (
 )
 from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import (
+    exception_current,
     item_public,
     itp_public,
     itp_summary,
+    limit_blocks,
     line_digest,
     line_snapshot,
     load_itp_state,
     load_itp_states,
+    out_of_tolerance,
+    reading_problem,
     signature_public,
 )
 from app.api.records import (
@@ -102,6 +106,7 @@ from app.core.auth import AuthUser
 from app.core.config import settings
 from app.core.itp import DEFAULT_ROLES, TemplateError, parse_template_body
 from app.core.itp_library import seed_starter_library
+from app.core.measure import MeasureError, parse_us_number
 from app.core.packs import regenerate_in_background
 from app.core.review import save_review
 from app.core.signing import SELF_RELEASE, hold_release_problem, weather_stamp
@@ -110,6 +115,7 @@ from app.models import (
     ItpItemComment,
     ItpItemCommentCreate,
     ItpItemCommentPublic,
+    ItpItemExceptionCreate,
     ItpItemPublic,
     ItpItemRef,
     ItpItemRequiredRole,
@@ -525,6 +531,8 @@ def _import(
             value_unit=parsed_item.unit,
             value_min=parsed_item.min_value,
             value_max=parsed_item.max_value,
+            value_required=parsed_item.value_required,
+            limit_blocking=parsed_item.limit_blocking,
         )
         db.add(item)
         db.flush()
@@ -750,24 +758,52 @@ def _ensure_recordable(state: Any) -> None:
         raise conflict("This line is signed; its result can no longer change")
 
 
-def normalise_measured_value(item: ItpItem, raw: str | None) -> str | None:
-    """Trim; a number line takes a number (``1,250.5`` → ``1250.5``)."""
-    value = (raw or "").strip()
-    if not value:
-        return None
+def normalise_measured_value(
+    item: ItpItem, raw: str | None
+) -> tuple[str | None, str | None]:
+    """``(value, entry)`` for what was typed; ``(None, None)`` clears.
+
+    Increment 26 (decision B): a number line takes a US-format number only
+    (``1,250.5``); ``1,5`` and ``12,34`` are refused with an example, never
+    guessed. The value keeps its decimal places (``1.00`` stays ``1.00``);
+    the entry is kept exactly as typed.
+    """
+    entry = (raw or "").strip()
+    if not entry:
+        return None, None
     if item.value_type is None:
         raise unprocessable("This line does not take a measured value")
     if item.value_type == "number":
         try:
-            number = float(value.replace(",", ""))
-        except ValueError as exc:
-            raise unprocessable(f"“{value}” is not a number") from exc
-        if number != number or number in (float("inf"), float("-inf")):
-            raise unprocessable(f"“{value}” is not a number")
-        if number.is_integer() and abs(number) < 1e15:
-            return str(int(number))
-        return repr(number)
-    return value
+            reading = parse_us_number(entry)
+        except MeasureError as exc:
+            raise unprocessable(str(exc)) from exc
+        return reading.value, reading.entry
+    return entry, entry
+
+
+def _apply_reading(
+    item: ItpItem, state: Any, raw: str | None, current_user: CurrentUser
+) -> None:
+    """Store a reading, who took it and its unit; a new reading voids the
+    exception that covered the old one (it stays in the line's history only
+    through the review snapshots and packs that printed it)."""
+    value, entry = normalise_measured_value(item, raw)
+    if (value, entry) == (item.measured_value, item.measured_entry):
+        return
+    _ensure_recordable(state)
+    item.measured_value = value
+    item.measured_entry = entry
+    item.measured_unit = item.value_unit if value is not None else None
+    item.measured_by = current_email(current_user) if value is not None else None
+    item.measured_by_sub = current_user.sub if value is not None else None
+    item.measured_at = datetime.now(UTC) if value is not None else None
+    if item.exception_value != value:
+        item.exception_reason = None
+        item.exception_by = None
+        item.exception_by_sub = None
+        item.exception_at = None
+        item.exception_value = None
 
 
 def _ensure_editable(itp: ProjectItp) -> None:
@@ -823,12 +859,9 @@ def update_itp_item(
     session.refresh(item)
     state = load_itp_state(session, itp).item(item_id)
     new_status = updates.get("status")
-    before = (item.status, item.measured_value, item.conditions)
+    before = (item.status, item.measured_value, item.measured_entry, item.conditions)
     if "measured_value" in updates:
-        value = normalise_measured_value(item, updates["measured_value"])
-        if value != item.measured_value:
-            _ensure_recordable(state)
-            item.measured_value = value
+        _apply_reading(item, state, updates["measured_value"], current_user)
     if item.result_scale == "release":
         _apply_release(item, state, updates)
     elif updates.get("conditions"):
@@ -856,16 +889,84 @@ def update_itp_item(
             itp.status = "in_progress"
             itp.updated_at = datetime.now(UTC)
             session.add(itp)
+    if item.status == "pass" and (
+        new_status == "pass"
+        or (item.measured_value, item.measured_entry) != before[1:3]
+    ):
+        # Decision B: a required reading, and a blocking limit without a
+        # written exception, stop Pass (nothing above is saved).
+        problem = reading_problem(item)
+        if problem is not None:
+            raise conflict(problem)
     if "notes" in updates:
         # Increment 25: a signed line's notes are locked (comments instead).
         ensure_notes_unlocked(session, item, updates["notes"])
         item.notes = updates["notes"]
-    if record_again or (item.status, item.measured_value, item.conditions) != before:
+    after = (item.status, item.measured_value, item.measured_entry, item.conditions)
+    if record_again or after != before:
         # Decision A: whoever records a result cannot release its hold point.
         recorded = item.status != "pending"
         item.result_recorded_by = current_email(current_user) if recorded else None
         item.result_recorded_by_sub = current_user.sub if recorded else None
         item.result_recorded_at = datetime.now(UTC) if recorded else None
+    item.updated_at = datetime.now(UTC)
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return item_public(load_itp_state(session, itp).item(item_id))
+
+
+@router.put("/itp-items/{item_id}/exception", response_model=ItpItemPublic)
+def approve_reading_exception(
+    item_id: int,
+    payload: ItpItemExceptionCreate,
+    session: SessionDep,
+    current_user: CurrentUser,
+) -> Any:
+    """Decision B: approve a written exception for an out-of-range reading.
+
+    Only on a line whose limit blocks Pass (every hold line with limits, or a
+    template's ``limitBlocking`` line) and whose current reading is outside
+    it. The approver is named (who, when, why) and is never the person who
+    took the reading; a reading entered before the app kept who took it must
+    be entered again first. The exception covers this reading only: a new
+    reading needs a new one. It is kept with the line, reviewed by signers
+    and printed in the pack.
+    """
+    item, itp = get_authorized_itp_item(
+        session, item_id, current_user, roles=WRITE_ROLES
+    )
+    _ensure_editable(itp)
+    lock_item(session, item_id)
+    session.refresh(item)
+    state = load_itp_state(session, itp).item(item_id)
+    _ensure_recordable(state)
+    if not limit_blocks(item):
+        raise conflict("This line's limit is a warning only; no exception is needed")
+    if out_of_tolerance(item) is not True:
+        raise conflict(
+            "The reading on file is within the limit; no exception is needed"
+        )
+    if exception_current(item):
+        raise conflict("An exception for this reading is already on file")
+    if not (item.measured_by or item.measured_by_sub):
+        raise conflict(
+            "This reading was entered before the app kept who took it — enter "
+            "it again before an exception is approved"
+        )
+    if item.measured_by_sub == current_user.sub or (
+        item.measured_by is not None
+        and item.measured_by.strip().lower() == current_email(current_user).lower()
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=("You took this reading; the exception is approved by someone else"),
+        )
+    item.exception_reason = payload.reason
+    item.exception_by = current_email(current_user)
+    item.exception_by_sub = current_user.sub
+    item.exception_at = datetime.now(UTC)
+    item.exception_value = item.measured_value
     item.updated_at = datetime.now(UTC)
     session.add(item)
     session.commit()
@@ -980,6 +1081,8 @@ def sign_itp_item(
     if item.status == "pass" and not state.evidenced:
         gap = state.evidence_gap
         raise conflict(f"This line needs {gap} before it can be signed")
+    if item.status == "pass" and (problem := reading_problem(item)) is not None:
+        raise conflict(f"Not signed: {problem[0].lower()}{problem[1:]}")
     if item.classification == "hold" and not role.signer_email:
         # Decision A: no owner stand-in for a hold point.
         raise conflict(

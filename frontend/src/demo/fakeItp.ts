@@ -38,12 +38,15 @@ import type {
 import {
   DEFAULT_ROLES,
   evidenceGap,
+  formatMeasured,
   itpDocNumber,
   parseTemplateBody,
   TemplateError,
   THREE_SHOT_SLOTS,
+  toleranceLabel,
 } from "@/lib/itp"
 import { STARTER_LIBRARY } from "@/lib/itpLibrary"
+import { isOutside, parseUsNumber } from "@/lib/measure"
 import { registerSignoffRoutes } from "./fakeSignoff"
 import { demoDigest } from "./reviewDigest"
 import { SAMPLE_SHA256 } from "./seed"
@@ -145,6 +148,16 @@ interface ItemRow {
   value_min: number | null
   value_max: number | null
   measured_value: string | null
+  // Increment 26 (decision B): the entry as typed, its unit, the template's
+  // reading options and the written exception.
+  measured_entry: string | null
+  measured_unit: string | null
+  value_required: boolean
+  limit_blocking: boolean
+  exception_reason: string | null
+  exception_by: string | null
+  exception_at: string | null
+  exception_value: string | null
 }
 interface RoleRow {
   id: number
@@ -259,6 +272,17 @@ export function registerItpRoutes(ctx: ItpContext) {
       value_max: item.value_max,
       measured_value: item.measured_value,
       out_of_tolerance: outOfTolerance(item),
+      measured_entry: item.measured_entry,
+      measured_unit: item.measured_unit,
+      measured_by: null,
+      measured_at: null,
+      value_required: item.value_required,
+      limit_blocking: limitBlocks(item),
+      exception_reason: item.exception_reason,
+      exception_by: item.exception_by,
+      exception_at: item.exception_at,
+      exception_current: exceptionCurrent(item),
+      reading_problem: readingProblem(item),
       result_scale: item.result_scale,
       approved_label: item.approved_label,
       conditions: item.conditions,
@@ -300,6 +324,8 @@ export function registerItpRoutes(ctx: ItpContext) {
       item.requirement,
       item.status,
       item.measured_value,
+      item.measured_entry,
+      item.exception_at,
       item.conditions,
       item.notes,
       item.role_ids,
@@ -313,11 +339,40 @@ export function registerItpRoutes(ctx: ItpContext) {
     if (item.value_type !== "number" || item.measured_value === null)
       return null
     if (item.value_min === null && item.value_max === null) return null
-    const value = Number(item.measured_value)
+    // Increment 26: exact decimals, as the API.
+    return isOutside(item.measured_value, item.value_min, item.value_max)
+  }
+
+  /** Decision B: out of range blocks Pass on hold lines and `limitBlocking`. */
+  function limitBlocks(item: ItemRow): boolean {
+    if (item.value_type !== "number") return false
+    if (item.value_min === null && item.value_max === null) return false
+    return item.classification === "hold" || item.limit_blocking
+  }
+  function exceptionCurrent(item: ItemRow): boolean {
     return (
-      (item.value_min !== null && value < item.value_min) ||
-      (item.value_max !== null && value > item.value_max)
+      item.exception_at !== null &&
+      item.measured_value !== null &&
+      item.exception_value === item.measured_value
     )
+  }
+  function readingProblem(item: ItemRow): string | null {
+    if (item.value_required && item.measured_value === null) {
+      return `This line needs ${item.value_type === "number" ? "a measured value" : "a reading"} on file — enter it first`
+    }
+    if (limitBlocks(item) && outOfTolerance(item) && !exceptionCurrent(item)) {
+      const shown = formatMeasured(
+        item.measured_entry ?? item.measured_value,
+        item.measured_unit ?? item.value_unit,
+      )
+      const limits = toleranceLabel(
+        item.value_min,
+        item.value_max,
+        item.value_unit,
+      )
+      return `The reading ${shown} is outside the limit (required ${limits}). It can pass only with a written exception approved by someone other than the person who took the reading`
+    }
+    return null
   }
 
   function blockers(states: ReturnType<typeof itemStates>): string[] {
@@ -526,6 +581,14 @@ export function registerItpRoutes(ctx: ItpContext) {
         value_min: p.min,
         value_max: p.max,
         measured_value: null,
+        measured_entry: null,
+        measured_unit: null,
+        value_required: p.valueRequired,
+        limit_blocking: p.limitBlocking,
+        exception_reason: null,
+        exception_by: null,
+        exception_at: null,
+        exception_value: null,
         role_ids: p.roles.map(
           (name) =>
             roles.find(
@@ -920,16 +983,20 @@ export function registerItpRoutes(ctx: ItpContext) {
     if (state.sigs.length)
       fail(409, "This line is signed; its result can no longer change")
   }
-  const measured = (item: ItemRow, raw: unknown): string | null => {
+  /** `[value, entry]`; increment 26: US numbers only, places kept. */
+  const measured = (
+    item: ItemRow,
+    raw: unknown,
+  ): [string | null, string | null] => {
     const value = typeof raw === "string" ? raw.trim() : ""
-    if (!value) return null
+    if (!value) return [null, null]
     if (!item.value_type) fail(422, "This line does not take a measured value")
     if (item.value_type === "number") {
-      const n = Number(value.replace(/,/g, ""))
-      if (!Number.isFinite(n)) fail(422, `“${value}” is not a number`)
-      return String(n)
+      const parsed = parseUsNumber(value)
+      if (!parsed.ok) return fail(422, parsed.message)
+      return [parsed.reading.value, parsed.reading.entry]
     }
-    return value
+    return [value, value]
   }
 
   /** May evidence photos be added to / listed for this line? */
@@ -1008,11 +1075,21 @@ export function registerItpRoutes(ctx: ItpContext) {
     if (itp.status === "complete")
       fail(409, "This ITP is complete; reopen it to change results")
     if (itp.status === "voided") fail(409, "This ITP is voided")
+    const before = [item.status, item.measured_value, item.measured_entry]
+    const saved = { ...item }
     if ("measured_value" in body) {
-      const value = measured(item, body.measured_value)
-      if (value !== item.measured_value) {
+      const [value, entry] = measured(item, body.measured_value)
+      if (value !== item.measured_value || entry !== item.measured_entry) {
         ensureRecordable(state)
         item.measured_value = value
+        item.measured_entry = entry
+        item.measured_unit = value === null ? null : item.value_unit
+        if (item.exception_value !== value) {
+          item.exception_reason = null
+          item.exception_by = null
+          item.exception_at = null
+          item.exception_value = null
+        }
       }
     }
     const status = body.status as string | undefined
@@ -1053,6 +1130,18 @@ export function registerItpRoutes(ctx: ItpContext) {
       item.status = status
       if (itp.status === "not_started") itp.status = "in_progress"
     }
+    if (
+      item.status === "pass" &&
+      (status === "pass" ||
+        item.measured_value !== before[1] ||
+        item.measured_entry !== before[2])
+    ) {
+      const problem = readingProblem(item)
+      if (problem) {
+        Object.assign(item, saved)
+        fail(409, problem)
+      }
+    }
     if ("notes" in body) {
       const notes = (body.notes as string) || null
       const lineSigned = signatures.some((sig) => sig.itp_item_id === item.id)
@@ -1064,6 +1153,33 @@ export function registerItpRoutes(ctx: ItpContext) {
       }
       item.notes = notes
     }
+    item.updated_at = stamp()
+    return itemPublic(lineState(item.id).state)
+  })
+  // Increment 26 (decision B): a written exception for an out-of-range
+  // reading on a blocking line. The demo has one person, so (as with
+  // decision A) it does not refuse the person who took the reading.
+  on("PUT", "/itp-items/{item_id}/exception", ({ params, body }) => {
+    const { item, itp, state } = lineState(num(params[0]))
+    if (itp.status === "complete")
+      fail(409, "This ITP is complete; reopen it to change results")
+    if (itp.status === "voided") fail(409, "This ITP is voided")
+    ensureRecordable(state)
+    const reason = String(body.reason ?? "").trim()
+    if (!reason) fail(422, "Write why the reading is accepted")
+    if (!limitBlocks(item))
+      fail(409, "This line's limit is a warning only; no exception is needed")
+    if (outOfTolerance(item) !== true)
+      fail(
+        409,
+        "The reading on file is within the limit; no exception is needed",
+      )
+    if (exceptionCurrent(item))
+      fail(409, "An exception for this reading is already on file")
+    item.exception_reason = reason
+    item.exception_by = me
+    item.exception_at = stamp()
+    item.exception_value = item.measured_value
     item.updated_at = stamp()
     return itemPublic(lineState(item.id).state)
   })
@@ -1116,6 +1232,10 @@ export function registerItpRoutes(ctx: ItpContext) {
     }
     if (item.status === "pass" && !state.evidenced) {
       fail(409, `This line needs ${gapMessage(state)} before it can be signed`)
+    }
+    if (item.status === "pass" && readingProblem(item)) {
+      const problem = readingProblem(item) ?? ""
+      fail(409, `Not signed: ${problem[0].toLowerCase()}${problem.slice(1)}`)
     }
     // Increment 24: sign only the line as it was reviewed. (Decision A —
     // a hold point released only by the named signer, never by whoever
@@ -1271,6 +1391,8 @@ export function registerItpRoutes(ctx: ItpContext) {
     line.status = "pass"
     line.notes = notes
     line.measured_value = value
+    line.measured_entry = value
+    line.measured_unit = value === null ? null : line.value_unit
     itp.status = "in_progress"
     return line
   }
