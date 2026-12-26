@@ -129,4 +129,3 @@ Replace `fastapi-project.example.com` with your domain.
 Application (frontend and API): `https://fastapi-project.example.com`
 
 Interactive API docs: `https://fastapi-project.example.com/docs`
-
