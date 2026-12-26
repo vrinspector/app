@@ -26,28 +26,23 @@ services:
       - --certificatesresolvers.le.acme.storage=/certificates/acme.json
       # Use the TLS Challenge for Let's Encrypt
       - --certificatesresolvers.le.acme.tlschallenge=true
-      # Enable the access log, with HTTP requests
+      # Enable the access log, with HTTP requests, without the request path
+      # (a signing link's path holds its token; increment 28)
       - --accesslog
+      - --accesslog.format=json
+      - --accesslog.fields.names.RequestPath=drop
       # Enable the Traefik log, for configurations and errors
       - --log
 
   db:
     restart: always
 
-  adminer:
-    restart: always
-    labels:
-      # Route HTTPS traffic for the Adminer subdomain
-      - traefik.http.routers.adminer-https.rule=Host(`adminer.${DOMAIN:?Variable not set}`)
-      - traefik.http.routers.adminer-https.entrypoints=https
-      - traefik.http.routers.adminer-https.tls=true
-      # Use the Let's Encrypt resolver
-      - traefik.http.routers.adminer-https.tls.certresolver=le
-
   backend:
     restart: always
     environment:
       FRONTEND_HOST: https://${DOMAIN:?Variable not set}
+      # A deployed server always says what it is (increment 28).
+      ENVIRONMENT: ${ENVIRONMENT:?Variable not set}
     labels:
       # Route HTTPS traffic for this domain
       - traefik.http.routers.backend-https.rule=Host(`${DOMAIN:?Variable not set}`)

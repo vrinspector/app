@@ -1,5 +1,5 @@
 import warnings
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     EmailStr,
@@ -9,7 +9,32 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+Environment = Literal["local", "preview", "staging", "production"]
+
+# The staging bucket of the current app (staging_drawings_block8e.py in the
+# July 16 transfer package). A preview never uses it, whatever else is set.
+KNOWN_OPERATIONAL_S3_BUCKETS = ("vrinspector-files",)
+
+# Settings a deployed server (preview, staging, production) must be given
+# explicitly: none of them falls back to a default (increment 28).
+REQUIRED_OUTSIDE_LOCAL = (
+    "FRONTEND_HOST",
+    "APP_PUBLIC_URL",
+    "AWS_REGION",
+    "SMTP_HOST",
+    "EMAILS_FROM_EMAIL",
+)
+
+# A comma-separated list in the environment ("a.example, b.example").
+CommaList = Annotated[list[str], NoDecode]
+
+
+def _split_list(value: object) -> object:
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return value
 
 
 class Settings(BaseSettings):
@@ -22,6 +47,11 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     FRONTEND_HOST: str = "http://localhost:5173"
     FASTAPI_ENV: Literal["development"] | None = None
+    # Where this server runs (increment 28). ``local`` is a developer machine
+    # or CI and is what FASTAPI_ENV=development means when ENVIRONMENT is not
+    # set. Every other server must say what it is: there is no default, so a
+    # deployed server that forgets it refuses to start.
+    ENVIRONMENT: Environment | None = None
 
     PROJECT_NAME: str
     SENTRY_DSN: HttpUrl | None = None
@@ -77,7 +107,8 @@ class Settings(BaseSettings):
     # --- S3 (Hard Rule 8: file storage is S3 only) ---
     # Bucket and region are configuration, not secrets. AWS credentials come
     # from the runtime (instance role / env vars) and are never in the repo.
-    S3_BUCKET: str = "vrinspector-files"
+    # No default (increment 28): every server names its bucket.
+    S3_BUCKET: str
     AWS_REGION: str = "us-east-1"
     # Lifetimes of presigned URLs (seconds), as deployed on staging.
     S3_PRESIGN_PUT_SECONDS: int = 600
@@ -105,9 +136,10 @@ class Settings(BaseSettings):
     # AWS SES over SMTP (host email-smtp.<region>.amazonaws.com, port 587,
     # STARTTLS, SES SMTP credentials) — all supplied by the environment at
     # RG-3; nothing real is ever committed. Local dev and CI use Mailpit (the
-    # maintained MailCatcher successor) on port 1025 without TLS. With no
-    # SMTP_HOST / EMAILS_FROM_EMAIL the app still works: each email is logged
-    # with status "skipped" instead of being sent.
+    # maintained MailCatcher successor) on port 1025 without TLS. On a local
+    # machine with no SMTP_HOST / EMAILS_FROM_EMAIL the app still works: each
+    # email is logged with status "skipped" instead of being sent. A deployed
+    # server must be given both (increment 28).
     SMTP_TLS: bool = True
     SMTP_SSL: bool = False
     SMTP_PORT: int = 587
@@ -127,6 +159,33 @@ class Settings(BaseSettings):
     APP_PUBLIC_URL: str | None = None
     # A member's invite email can be re-sent at most once per this many seconds.
     INVITE_RESEND_COOLDOWN_SECONDS: int = 60
+
+    # --- Preview servers (increment 28) ---
+    # A preview (ENVIRONMENT=preview) refuses to start when its database
+    # host, bucket, Auth0 tenant or API audience is one of the operational
+    # ones listed here. The lists are comma-separated; the database hosts and
+    # Auth0 domains must be given on a preview (the code cannot know them),
+    # and the current app's staging bucket is always on the bucket list.
+    OPERATIONAL_DATABASE_HOSTS: CommaList = []
+    OPERATIONAL_S3_BUCKETS: CommaList = []
+    OPERATIONAL_AUTH0_DOMAINS: CommaList = []
+    OPERATIONAL_AUTH0_AUDIENCES: CommaList = []
+    # On a preview, email goes only to these addresses, or to any address at
+    # a domain written as "@domain". Everything else is logged as "skipped"
+    # and never sent. Empty: a preview sends no email at all.
+    PREVIEW_EMAIL_ALLOWLIST: CommaList = []
+
+    @field_validator(
+        "OPERATIONAL_DATABASE_HOSTS",
+        "OPERATIONAL_S3_BUCKETS",
+        "OPERATIONAL_AUTH0_DOMAINS",
+        "OPERATIONAL_AUTH0_AUDIENCES",
+        "PREVIEW_EMAIL_ALLOWLIST",
+        mode="before",
+    )
+    @classmethod
+    def _comma_list(cls, value: object) -> object:
+        return _split_list(value)
 
     # --- External sign-off (increment 14) ---
     # How long a no-account signing link works (PRD v2.63 §5: 14 days).
@@ -220,13 +279,43 @@ class Settings(BaseSettings):
     def emails_enabled(self) -> bool:
         return bool(self.SMTP_HOST and self.EMAILS_FROM_EMAIL)
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def environment(self) -> Environment:
+        # Set by _resolve_environment before any other check runs.
+        assert self.ENVIRONMENT is not None
+        return self.ENVIRONMENT
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_local(self) -> bool:
+        return self.ENVIRONMENT == "local"
+
+    def email_allowed(self, recipient: str) -> bool:
+        """Whether this server may send email to ``recipient``.
+
+        Only a preview restricts recipients: to PREVIEW_EMAIL_ALLOWLIST.
+        """
+        if self.ENVIRONMENT != "preview":
+            return True
+        address = recipient.strip().lower()
+        domain = address.rpartition("@")[2]
+        for entry in self.PREVIEW_EMAIL_ALLOWLIST:
+            allowed = entry.strip().lower()
+            if allowed.startswith("@"):
+                if domain == allowed[1:]:
+                    return True
+            elif address == allowed:
+                return True
+        return False
+
     def _check_default_secret(self, var_name: str, value: str | None) -> None:
         if value == "changethis":
             message = (
                 f'The value of {var_name} is "changethis", '
                 "for security, please change it, at least for deployments."
             )
-            if self.FASTAPI_ENV == "development":
+            if self.is_local:
                 warnings.warn(message, stacklevel=1)
             else:
                 raise ValueError(message)
@@ -235,12 +324,28 @@ class Settings(BaseSettings):
         if "changethis" in value or "example" in value:
             message = (
                 f"The value of {var_name} is a placeholder ({value!r}). "
-                "Set it to the real Auth0 value for deployments."
+                "Set it to the real value for deployments."
             )
-            if self.FASTAPI_ENV == "development":
+            if self.is_local:
                 warnings.warn(message, stacklevel=1)
             else:
                 raise ValueError(message)
+
+    @model_validator(mode="after")
+    def _resolve_environment(self) -> Self:
+        if self.ENVIRONMENT is None:
+            if self.FASTAPI_ENV != "development":
+                raise ValueError(
+                    "ENVIRONMENT is not set. Set it to local, preview, staging "
+                    "or production (deployment.md)."
+                )
+            self.ENVIRONMENT = "local"
+        elif self.ENVIRONMENT != "local" and self.FASTAPI_ENV == "development":
+            raise ValueError(
+                f"FASTAPI_ENV=development is for local machines only; it "
+                f"cannot be used with ENVIRONMENT={self.ENVIRONMENT}."
+            )
+        return self
 
     @model_validator(mode="after")
     def _enforce_non_default_secrets(self) -> Self:
@@ -248,6 +353,67 @@ class Settings(BaseSettings):
             self._check_default_secret("DATABASE_URL password", host["password"])
         self._check_placeholder("AUTH0_DOMAIN", self.AUTH0_DOMAIN)
         self._check_placeholder("AUTH0_API_AUDIENCE", self.AUTH0_API_AUDIENCE)
+        return self
+
+    @model_validator(mode="after")
+    def _require_explicit_settings(self) -> Self:
+        """A deployed server is told every resource it uses (increment 28)."""
+        if self.is_local:
+            return self
+        missing = [
+            name
+            for name in REQUIRED_OUTSIDE_LOCAL
+            if name not in self.model_fields_set or getattr(self, name) is None
+        ]
+        if missing:
+            raise ValueError(
+                f"ENVIRONMENT={self.ENVIRONMENT} needs these settings, which "
+                f"have no default on a deployed server: {', '.join(missing)} "
+                "(deployment.md)."
+            )
+        self._check_placeholder("S3_BUCKET", self.S3_BUCKET)
+        self._check_placeholder("EMAILS_FROM_EMAIL", str(self.EMAILS_FROM_EMAIL))
+        for name in ("FRONTEND_HOST", "APP_PUBLIC_URL"):
+            value = str(getattr(self, name))
+            self._check_placeholder(name, value)
+            if not value.startswith("https://") or "localhost" in value:
+                raise ValueError(
+                    f"{name} must be the server's public https:// address on "
+                    f"ENVIRONMENT={self.ENVIRONMENT} (got {value!r})."
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _keep_preview_off_operational_resources(self) -> Self:
+        """A preview never touches the operational database, files or logins."""
+        if self.ENVIRONMENT != "preview":
+            return self
+        for name in ("OPERATIONAL_DATABASE_HOSTS", "OPERATIONAL_AUTH0_DOMAINS"):
+            if not getattr(self, name):
+                raise ValueError(
+                    f"ENVIRONMENT=preview needs {name}: the operational ones, "
+                    "so the preview can refuse to use them (deployment.md)."
+                )
+
+        def norm(values: list[str] | tuple[str, ...]) -> set[str]:
+            return {v.strip().lower().rstrip("/") for v in values if v.strip()}
+
+        hosts = norm([h["host"] or "" for h in self.DATABASE_URL.hosts()])
+        clashes: list[str] = []
+        if hosts & norm(self.OPERATIONAL_DATABASE_HOSTS):
+            clashes.append(f"database host {', '.join(sorted(hosts))}")
+        buckets = norm(self.OPERATIONAL_S3_BUCKETS) | set(KNOWN_OPERATIONAL_S3_BUCKETS)
+        if self.S3_BUCKET.strip().lower() in buckets:
+            clashes.append(f"S3 bucket {self.S3_BUCKET}")
+        if norm([self.AUTH0_DOMAIN]) & norm(self.OPERATIONAL_AUTH0_DOMAINS):
+            clashes.append(f"Auth0 tenant {self.AUTH0_DOMAIN}")
+        if norm([self.AUTH0_API_AUDIENCE]) & norm(self.OPERATIONAL_AUTH0_AUDIENCES):
+            clashes.append(f"Auth0 API audience {self.AUTH0_API_AUDIENCE}")
+        if clashes:
+            raise ValueError(
+                "This preview is pointed at operational resources and will not "
+                f"start: {'; '.join(clashes)}. Give the preview its own."
+            )
         return self
 
 
