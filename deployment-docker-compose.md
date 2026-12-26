@@ -1,14 +1,14 @@
 # VR Inspector - Docker Compose Deployment (template reference)
 
 > **Template reference only — not the VR Inspector deployment procedure.**
-> This page came with the open-source starter template. VR Inspector runs on AWS (RDS, S3, Lightsail) behind Auth0, and **no deployment to staging or production happens from this repository until release gate RG-1 evidence is recorded** (PRD v2.63 §8). All deploys are owner actions. The deploy workflows in `.github/workflows/` are manual-only and are not configured.
+> This page came with the open-source starter template. VR Inspector runs on AWS (RDS, S3, Lightsail) behind Auth0, and **no deployment to staging or production happens from this repository until release gate RG-1 evidence is recorded** (PRD v2.63 §8). All deploys are owner actions. Every setting a VR Inspector server needs is listed in `deployment.md`. The deploy workflows in `.github/workflows/` are manual-only and are not configured.
 
 You can deploy the project to your own remote server with Docker Compose. The deployment configuration includes Traefik to handle HTTPS and route incoming traffic to the application.
 
 ## Preparation
 
 * Have a remote server ready and available.
-* Configure DNS records pointing to the server for the application domain and any supporting service subdomains you want to expose, such as `fastapi-project.example.com` and `adminer.fastapi-project.example.com`.
+* Configure DNS records pointing to the server for the application domain, such as `fastapi-project.example.com`. (Increment 28: there is no database admin page on a server; Adminer runs on a developer's own machine only.)
 * Install and configure [Docker](https://docs.docker.com/engine/install/) on the remote server (Docker Engine, not Docker Desktop).
 
 ## Copy the Code
@@ -129,5 +129,3 @@ Replace `fastapi-project.example.com` with your domain.
 Application (frontend and API): `https://fastapi-project.example.com`
 
 Interactive API docs: `https://fastapi-project.example.com/docs`
-
-Adminer: `https://adminer.fastapi-project.example.com`

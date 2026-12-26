@@ -1,100 +1,142 @@
-# VR Inspector - Deployment (template reference)
+# VR Inspector - Server settings
 
-> **Template reference only — not the VR Inspector deployment procedure.**
-> This page came with the open-source starter template. VR Inspector runs on AWS (RDS, S3, Lightsail) behind Auth0, and **no deployment to staging or production happens from this repository until release gate RG-1 evidence is recorded** (PRD v2.63 §8). All deploys are owner actions. The deploy workflows in `.github/workflows/` are manual-only and are not configured.
->
-> Since increment 02 the application has **no `SECRET_KEY`, `FIRST_SUPERUSER` or `FIRST_SUPERUSER_PASSWORD`**: identity is Auth0 (`AUTH0_DOMAIN`, `AUTH0_API_AUDIENCE` on the backend; `VITE_AUTH0_DOMAIN`, `VITE_AUTH0_CLIENT_ID`, `VITE_AUTH0_AUDIENCE` at frontend build time). The template text below still names the old variables and will be rewritten at RG-3.
+> **Deployment is switched off.** No deployment to staging or production happens from this repository until release gate RG-1 evidence is recorded (PRD v2.63 §8); it is re-established deliberately at RG-3 (REBUILD_PLAN.md session rules 5 and 9). All deploys are owner actions. The deploy workflows in `.github/workflows/` are disabled and stay that way until then.
 
-Deploy the project to [FastAPI Cloud](https://fastapicloud.com) with the included GitHub Actions workflow.
+This page lists every setting a VR Inspector server reads, with placeholders only. Real values are entered on the server (or in a secrets store) at RG-3 and are **never committed**: not here, not in `.env`, not in a workflow.
 
-## Create the FastAPI Cloud Application
+The open-source template's own deployment notes (FastAPI Cloud, first superuser, `SECRET_KEY`) no longer apply: identity is Auth0 and there is no local user table. `deployment-docker-compose.md` keeps the template's Docker Compose notes for reference.
 
-Create an application in FastAPI Cloud and set its [Application Directory](https://fastapicloud.com/docs/builds-and-deployments/application-directory/) to `backend`.
+## What kind of server it is
 
-Connect a PostgreSQL database using the [Neon](https://fastapicloud.com/docs/integrations/neon-integration/) or [Supabase](https://fastapicloud.com/docs/integrations/supabase-integration/) integration. Both integrations configure a `DATABASE_URL` secret automatically. You can also configure `DATABASE_URL` manually for another PostgreSQL provider.
+| Setting | Values | Notes |
+|---|---|---|
+| `ENVIRONMENT` | `local`, `preview`, `staging`, `production` | **Required on every server; no default.** `local` is a developer machine or CI and is what `FASTAPI_ENV=development` means when `ENVIRONMENT` is not set. A server that does not say what it is refuses to start. |
+| `FASTAPI_ENV` | `development` or unset | Local machines only. Set together with `ENVIRONMENT=preview`, `staging` or `production`, the server refuses to start. |
 
-## Configure the Application
+## Start-up refusals (increment 28)
 
-### Environment Variables
+A server other than `local` checks its settings before it starts and refuses, with a plain message, when:
 
-Add these required [environment variables](https://fastapicloud.com/docs/builds-and-deployments/environment-variables/) to the FastAPI Cloud application:
+- `ENVIRONMENT` is missing, or `FASTAPI_ENV=development` is set on a deployed server;
+- any of `FRONTEND_HOST`, `APP_PUBLIC_URL`, `AWS_REGION`, `SMTP_HOST`, `EMAILS_FROM_EMAIL` is not set (these have defaults only on a local machine), or `S3_BUCKET` is not set (no default anywhere);
+- a value is still a placeholder (`changethis`, `example…`) in `AUTH0_DOMAIN`, `AUTH0_API_AUDIENCE`, `S3_BUCKET`, `EMAILS_FROM_EMAIL`, `FRONTEND_HOST`, `APP_PUBLIC_URL`, or the database password is `changethis`;
+- `FRONTEND_HOST` or `APP_PUBLIC_URL` is not a public `https://` address (signing links are sent from `APP_PUBLIC_URL`).
 
-* `PROJECT_NAME`: The name of the project, used in the API documentation and emails.
-* `FIRST_SUPERUSER`: The email address of the first superuser.
-* `FRONTEND_HOST`: The public URL of the application, such as the generated `https://your-app.fastapicloud.dev` URL or a custom domain.
+A **preview** also refuses to start when:
 
-To enable emails, add these optional environment variables with values from your email provider:
+- `OPERATIONAL_DATABASE_HOSTS` or `OPERATIONAL_AUTH0_DOMAINS` is empty (it must be told what the operational ones are, so it can stay away from them);
+- its database host is one of `OPERATIONAL_DATABASE_HOSTS`, its bucket is one of `OPERATIONAL_S3_BUCKETS` or the current app's staging bucket `vrinspector-files` (always on the list), its Auth0 tenant is one of `OPERATIONAL_AUTH0_DOMAINS`, or its API audience is one of `OPERATIONAL_AUTH0_AUDIENCES` (compared without regard to case or a trailing `/`).
 
-* `SMTP_HOST`
-* `SMTP_USER`
-* `EMAILS_FROM_EMAIL`
+On a preview, email goes **only** to the addresses on `PREVIEW_EMAIL_ALLOWLIST`; every other email is written to the send log as `skipped` ("Preview server: not an approved test address") and never sent. The list is checked again at the moment of sending. An empty list means the preview sends no email.
 
-To enable Sentry, configure `SENTRY_DSN`.
+The tests for every refusal are in `backend/tests/core/test_config.py` and `backend/tests/core/test_email.py`.
 
-### Secrets
+## Settings
 
-Add these required values and mark them as secrets:
+Placeholders are in angle brackets. "Required" means required on a deployed server (preview, staging, production).
 
-* `SECRET_KEY`: A secret key used to sign security tokens.
-* `FIRST_SUPERUSER_PASSWORD`: The password of the first superuser.
-* `DATABASE_URL`: The PostgreSQL connection URL, configured automatically when using a database integration.
+### Server and identity
 
-To enable emails with an authenticated provider, add `SMTP_PASSWORD` as a secret.
+| Setting | Placeholder / default | Required | Purpose |
+|---|---|---|---|
+| `PROJECT_NAME` | `VR Inspector` | yes | Name in the API docs and emails |
+| `DOMAIN` | `<app domain>` | yes (Compose) | Host name the proxy routes; `compose.deploy.yml` sets `FRONTEND_HOST=https://${DOMAIN}` |
+| `FRONTEND_HOST` | `https://<app domain>` | yes | Allowed browser origin (CORS) |
+| `APP_PUBLIC_URL` | `https://<app domain>` | yes | Address used in links inside emails, including signing links |
+| `SENTRY_DSN` | `<sentry dsn>` | no | Error reports; off on local machines. Signing tokens are removed from every event before it leaves the server |
+| `AUTH0_DOMAIN` | `<tenant>.us.auth0.com` | yes | Auth0 tenant; access tokens are checked against its JWKS |
+| `AUTH0_API_AUDIENCE` | `https://<api identifier>` | yes | Audience of access tokens |
+| `AUTH0_ISSUER` | `https://<custom domain>/` | no | Only for an Auth0 custom domain |
+| `AUTH0_EMAIL_CLAIM` | `https://vrinspector.com/email` | no | Claim the Auth0 Action writes the email to (`email_verified` in the same namespace; see `development.md`) |
+| `AUTH0_USERINFO_FALLBACK` | `true` | no | Look the email up at `/userinfo` when the token has none |
+| `AUTH0_JWKS_CACHE_SECONDS`, `AUTH0_ALGORITHMS` | `3600`, `["RS256"]` | no | Token checking |
 
-You can generate secure values for `SECRET_KEY` and `FIRST_SUPERUSER_PASSWORD` with:
+### Database
 
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
+| Setting | Placeholder / default | Required | Purpose |
+|---|---|---|---|
+| `DATABASE_URL` | `postgresql://<user>:<password>@<host>:5432/<db>` | yes | The app's PostgreSQL database. In `compose.yml` it is built from `POSTGRES_PASSWORD` and the `db` container; an RDS address is set here at RG-3 |
+| `POSTGRES_PASSWORD` | `<database password>` | yes (Compose) | Password of the Compose `db` container |
 
-## Configure Continuous Deployment
+Before any migration on a real database, run the read-only preflight in `docs/DATABASE_REHEARSAL.md`.
 
-The included `.github/workflows/deploy.yml` workflow builds the frontend, prepares the database, and deploys the application whenever changes are pushed to `master`. You can also run it manually from the **Actions** tab.
+### Files (S3 only)
 
-Log in to FastAPI Cloud and configure the [deploy token](https://fastapicloud.com/docs/advanced-features/deploy-tokens/) and application ID as GitHub repository secrets:
+| Setting | Placeholder / default | Required | Purpose |
+|---|---|---|---|
+| `S3_BUCKET` | `<bucket name>` | yes, everywhere | The only file store. No default |
+| `AWS_REGION` | `<region>` (local default `us-east-1`) | yes | Bucket region |
+| `S3_PRESIGN_PUT_SECONDS`, `S3_PRESIGN_GET_SECONDS` | `600`, `3600` | no | Upload / view link lifetimes |
+| `PHOTO_MAX_BYTES` | `31457280` | no | Largest photo accepted as evidence |
 
-```bash
-uv run fastapi login
-uv run fastapi cloud setup-ci --secrets-only --app-id <your-app-id>
-```
+AWS credentials come from the server's instance role and are never set here.
 
-If the GitHub CLI is installed and authenticated, the command configures `FASTAPI_CLOUD_TOKEN` and `FASTAPI_CLOUD_APP_ID` automatically. Otherwise, it prints the values so you can add them in your repository under **Settings** > **Secrets and variables** > **Actions**.
+### Email (AWS SES over SMTP)
 
-The workflow runs database migrations and creates the first superuser before deploying. In the repository's **Settings** > **Secrets and variables** > **Actions** page, add these repository variables:
+| Setting | Placeholder / default | Required | Purpose |
+|---|---|---|---|
+| `SMTP_HOST` | `email-smtp.<region>.amazonaws.com` | yes | SMTP server |
+| `SMTP_PORT`, `SMTP_TLS`, `SMTP_SSL` | `587`, `true`, `false` | no | Connection (STARTTLS on 587) |
+| `SMTP_USER`, `SMTP_PASSWORD` | `<SES SMTP user>`, `<SES SMTP password>` | for SES | SES SMTP credentials (secret) |
+| `SMTP_TIMEOUT_SECONDS` | `10` | no | |
+| `EMAILS_FROM_EMAIL` | `<noreply@verified domain>` | yes | Sender, on the SES-verified domain |
+| `EMAILS_FROM_NAME`, `EMAILS_REPLY_TO` | `VR Inspector`, `<support inbox>` | no | |
+| `SES_CONFIGURATION_SET` | `<configuration set>` | no | Bounce / complaint tracking |
+| `INVITE_RESEND_COOLDOWN_SECONDS` | `60` | no | |
 
-* `PROJECT_NAME`
-* `FIRST_SUPERUSER`
+### Preview servers only
 
-Add these repository secrets:
+| Setting | Placeholder | Required | Purpose |
+|---|---|---|---|
+| `OPERATIONAL_DATABASE_HOSTS` | `<staging db host>, <production db host>` | yes (preview) | Database hosts a preview must never use |
+| `OPERATIONAL_AUTH0_DOMAINS` | `<staging tenant>, <production tenant>` | yes (preview) | Auth0 tenants a preview must never use |
+| `OPERATIONAL_S3_BUCKETS` | `<staging bucket>, <production bucket>` | no | Added to the built-in `vrinspector-files` |
+| `OPERATIONAL_AUTH0_AUDIENCES` | `<staging audience>, <production audience>` | no | API audiences a preview must never use |
+| `PREVIEW_EMAIL_ALLOWLIST` | `<tester@domain>, @<test domain>` | no | The only addresses a preview emails; `@domain` allows a whole domain |
 
-* `DATABASE_URL`
-* `SECRET_KEY`
-* `FIRST_SUPERUSER_PASSWORD`
+Lists are comma-separated.
 
-Use the same values configured in FastAPI Cloud. For `DATABASE_URL`, use the connection URL from your database provider. The database must be reachable from GitHub-hosted runners so the preparation step can connect to it.
+### Signing links, packs and reminders
 
-The deployment workflow performs these steps:
+| Setting | Default | Purpose |
+|---|---|---|
+| `SIGN_LINK_DAYS` | `14` | How long a signing link works |
+| `SIGN_REMINDER_COOLDOWN_SECONDS` | `60` | |
+| `SIGN_REMINDER_AFTER_DAYS`, `SIGN_REMINDER_MAX` | `3`, `2` | Automatic reminders (`python -m app.sign_reminders`, scheduled at RG-3) |
+| `ITP_PACK_AUTOREGENERATE` | `true` | Render the sign-off pack after every signature |
+| `ITP_STARTER_LIBRARY` | `true` | Seed the starter ITP templates |
 
-1. Installs and builds the frontend into `backend/app/frontend`.
-2. Runs `backend/scripts/prestart.sh` to apply database migrations and create the first superuser.
-3. Deploys the project with `uv run fastapi deploy`.
+### AI and the public ITP generator
 
-## URLs
+| Setting | Placeholder / default | Purpose |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | `<api key>` (secret) | Without it every AI button is hidden |
+| `AI_MODEL` | `claude-haiku-5-5` | Owner decision 2026-11-13 |
+| `ANTHROPIC_API_URL`, `AI_TIMEOUT_SECONDS`, `AI_IMAGE_MAX_EDGE`, `AI_DAILY_LIMIT_PER_USER`, `AI_MAX_TRANSCRIPT_CHARS`, `AI_IMPORT_TIMEOUT_SECONDS`, `AI_IMPORT_MAX_FILES`, `AI_IMPORT_MAX_BYTES`, `AI_REPORT_MAX_FINDINGS` | see `backend/app/core/config.py` | Limits and timeouts |
+| `PUBLIC_ITP_ENABLED` | `true` | Public generator (needs the API key too) |
+| `PUBLIC_ITP_IP_SALT` | `<random secret>` (secret) | Key for hashing visitor addresses |
+| `PUBLIC_ITP_TRUSTED_PROXY_HOPS` | `0` (`1` behind the proxy) | |
+| `PUBLIC_ITP_PER_IP_HOURLY`, `PUBLIC_ITP_PER_IP_DAILY`, `PUBLIC_ITP_GLOBAL_DAILY`, `PUBLIC_ITP_MIN_SCOPE_CHARS`, `PUBLIC_ITP_MAX_SCOPE_CHARS`, `PUBLIC_ITP_TIMEOUT_SECONDS`, `PUBLIC_ITP_KEEP_DAYS` | `3`, `10`, `25`, `20`, `2000`, `90`, `30` | Limits |
 
-Replace `your-app.fastapicloud.dev` with the URL of your FastAPI Cloud application.
+### Weather
 
-Application (frontend and API): `https://your-app.fastapicloud.dev`
+`WEATHER_GEOCODING_URL`, `WEATHER_FORECAST_URL`, `WEATHER_TIMEOUT_SECONDS`, `WEATHER_CACHE_SECONDS`: Open-Meteo, no key; defaults are fine.
 
-Interactive API docs: `https://your-app.fastapicloud.dev/docs`
+### Frontend (build time)
 
-## Docker Compose
+| Setting | Placeholder | Purpose |
+|---|---|---|
+| `VITE_AUTH0_DOMAIN` | `<tenant>.us.auth0.com` | Auth0 tenant of the web app |
+| `VITE_AUTH0_CLIENT_ID` | `<spa client id>` | Auth0 application |
+| `VITE_AUTH0_AUDIENCE` | `https://<api identifier>` | Same as `AUTH0_API_AUDIENCE` |
+| `VITE_API_URL` | `https://<app domain>` | API address (empty: same origin) |
+| `VITE_POWERSYNC_URL` | `https://sync.<app domain>` | Offline sync service |
 
-For deployment to your own server, see the [Docker Compose deployment guide](./deployment-docker-compose.md).
+### Offline sync service (PowerSync)
 
-## GitHub Repository Automation
+`PS_DATA_SOURCE_URI`, `PS_STORAGE_URI`, `PS_AUTH0_JWKS_URI`, `PS_AUTH0_AUDIENCE` and the other `PS_*` values: see `powersync/README.md`. The production service is set up by the owner at RG-3.
 
-Install the following GitHub Apps to enable the included repository automation:
+## Logs, error reports and the database admin page
 
-* [Latest Changes](https://github.com/apps/latest-changes) updates `release-notes.md` when a pull request is merged.
-* [PR Push](https://github.com/apps/pr-push) lets the pre-commit workflow push automated fixes to pull request branches.
-* [PR Submit](https://github.com/apps/pr-submit) lets the **Bump pre-commit hooks** and **Prepare Release** workflows create pull requests.
+- **Signing-link tokens** (`/sign/<token>`) are replaced by `[redacted]` in every log line the API writes (including the access log) and in every Sentry event (URL, transaction, breadcrumbs, messages). The proxy's access log is JSON without the request path. Signing pages and their API answers carry `Referrer-Policy: no-referrer` and `Cache-Control: no-store`, so the token is not passed on to S3 or anyone else when the page opens a photo.
+- **Adminer** (database admin page) is not part of any server. It runs only on a developer's machine from `compose.override.yml`, listening on `127.0.0.1:8080`. The proxy has no route to it.

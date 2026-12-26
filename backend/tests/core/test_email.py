@@ -300,3 +300,68 @@ def test_app_public_url_defaults_to_frontend_host(
     assert settings.app_public_url == "http://localhost:5173"
     monkeypatch.setattr(settings, "APP_PUBLIC_URL", "https://app.vri.example.com/")
     assert settings.app_public_url == "https://app.vri.example.com"
+
+
+# --- Increment 28: a preview mails approved test addresses only -----------------
+
+
+def _preview(monkeypatch: pytest.MonkeyPatch, allowlist: list[str]) -> None:
+    monkeypatch.setattr(settings, "ENVIRONMENT", "preview")
+    monkeypatch.setattr(settings, "PREVIEW_EMAIL_ALLOWLIST", allowlist)
+    monkeypatch.setattr(settings, "SMTP_HOST", "smtp.preview.test")
+    monkeypatch.setattr(settings, "EMAILS_FROM_EMAIL", "noreply@vri.example.com")
+
+
+def test_preview_withholds_mail_to_unapproved_addresses(
+    monkeypatch: pytest.MonkeyPatch, outbox: MemoryTransport
+) -> None:
+    from sqlmodel import Session
+
+    from app.core.db import engine
+
+    _preview(monkeypatch, ["tester@vri.test", "@qa.vri.test"])
+    with Session(engine) as session:
+        sent = [
+            email_service.queue_email(
+                session, email_type="member_invite", recipient=r, rendered=RENDERED
+            )
+            for r in ("tester@vri.test", "someone@qa.vri.test", "client@real.com")
+        ]
+        assert [log.status for log in sent] == ["queued", "queued", "skipped"]
+        assert sent[2].error == email_service.PREVIEW_NOT_APPROVED
+        ids = [log.id for log in sent]
+    for log_id in ids:
+        assert log_id is not None
+        email_service.deliver(log_id, RENDERED)
+    assert sorted(str(m["To"]) for m in outbox.outbox) == [
+        "someone@qa.vri.test",
+        "tester@vri.test",
+    ]
+
+
+def test_preview_rechecks_the_allowlist_at_send_time(
+    monkeypatch: pytest.MonkeyPatch, outbox: MemoryTransport
+) -> None:
+    from sqlmodel import Session
+
+    from app.core.db import engine
+    from app.models import EmailSendLog
+
+    _preview(monkeypatch, ["tester@vri.test"])
+    with Session(engine) as session:
+        log = email_service.queue_email(
+            session,
+            email_type="member_invite",
+            recipient="tester@vri.test",
+            rendered=RENDERED,
+        )
+        log_id = log.id
+    assert log_id is not None
+    monkeypatch.setattr(settings, "PREVIEW_EMAIL_ALLOWLIST", [])
+    email_service.deliver(log_id, RENDERED)
+    assert outbox.outbox == []
+    with Session(engine) as session:
+        row = session.get(EmailSendLog, log_id)
+        assert row is not None
+        assert row.status == "skipped"
+        assert row.error == email_service.PREVIEW_NOT_APPROVED

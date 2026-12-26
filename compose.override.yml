@@ -13,8 +13,11 @@ services:
       - --providers.docker.exposedbydefault=false
       # Create an entrypoint "http" listening on port 80
       - --entrypoints.http.address=:80
-      # Enable the access log, with HTTP requests
+      # Enable the access log, with HTTP requests, without the request path
+      # (a signing link's path holds its token; increment 28)
       - --accesslog
+      - --accesslog.format=json
+      - --accesslog.fields.names.RequestPath=drop
       # Enable the Traefik log, for configurations and errors
       - --log
       # Enable debug logging for local development
@@ -27,9 +30,16 @@ services:
     ports:
       - "5432:5432"
 
+  # Database admin page for local development only (increment 28: never
+  # routed through the proxy, listens on this machine only).
   adminer:
+    image: adminer
+    depends_on:
+      - db
+    environment:
+      - ADMINER_DESIGN=pepa-linha-dark
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
 
   # Increment 18 (profile "offline"): the sync endpoint the frontend's
   # VITE_POWERSYNC_URL points at in local development.

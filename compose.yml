@@ -12,10 +12,17 @@ services:
       - --providers.docker.exposedbydefault=false
       # Create an entrypoint "http" listening on port 80
       - --entrypoints.http.address=:80
-      # Enable the access log, with HTTP requests
+      # Enable the access log, with HTTP requests. JSON so the request path
+      # can be dropped: a signing link's path holds its token (increment 28).
+      # The API's own access log keeps paths, with the token redacted.
       - --accesslog
+      - --accesslog.format=json
+      - --accesslog.fields.names.RequestPath=drop
       # Enable the Traefik log, for configurations and errors
       - --log
+
+  # No database admin page on any server (increment 28): Adminer is local
+  # only, in compose.override.yml, on 127.0.0.1.
 
   db:
     image: postgres:18
@@ -33,21 +40,6 @@ services:
     environment:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Variable not set}
       - POSTGRES_DB=app
-
-  adminer:
-    image: adminer
-    depends_on:
-      - db
-    environment:
-      - ADMINER_DESIGN=pepa-linha-dark
-    labels:
-      # Enable Traefik for this service
-      - traefik.enable=true
-      # Route HTTP traffic for the Adminer subdomain
-      - traefik.http.routers.adminer-http.rule=Host(`adminer.${DOMAIN:-localhost}`)
-      - traefik.http.routers.adminer-http.entrypoints=http
-      # Define the port inside of the Docker service to use
-      - traefik.http.services.adminer.loadbalancer.server.port=8080
 
   backend:
     image: backend:latest
@@ -76,8 +68,16 @@ services:
       # is owner-supplied at RG-3, never committed.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-claude-haiku-5-5}
-      S3_BUCKET: ${S3_BUCKET:-vrinspector-files}
-      AWS_REGION: ${AWS_REGION:-us-east-1}
+      # Increment 28: no operational defaults. A deployed server sets
+      # ENVIRONMENT and every resource explicitly (deployment.md).
+      ENVIRONMENT: ${ENVIRONMENT:-}
+      S3_BUCKET: ${S3_BUCKET:?Variable not set}
+      AWS_REGION: ${AWS_REGION:-}
+      OPERATIONAL_DATABASE_HOSTS: ${OPERATIONAL_DATABASE_HOSTS:-}
+      OPERATIONAL_S3_BUCKETS: ${OPERATIONAL_S3_BUCKETS:-}
+      OPERATIONAL_AUTH0_DOMAINS: ${OPERATIONAL_AUTH0_DOMAINS:-}
+      OPERATIONAL_AUTH0_AUDIENCES: ${OPERATIONAL_AUTH0_AUDIENCES:-}
+      PREVIEW_EMAIL_ALLOWLIST: ${PREVIEW_EMAIL_ALLOWLIST:-}
       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Variable not set}@db:5432/app
       SENTRY_DSN: ${SENTRY_DSN:-}
 
