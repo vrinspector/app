@@ -167,6 +167,16 @@ Since increment 24 a hold point is released only by the signer named on its sign
 
 Do not store deployment secrets in `.env`. Configure them as described in the [FastAPI Cloud deployment guide](./deployment.md) or the [Docker Compose deployment guide](./deployment-docker-compose.md).
 
+## Checking a database before a move
+
+`cd backend && python -m app.preflight` reads the database in `DATABASE_URL`
+(never writes) and reports how it differs from what the migrations build, plus
+duplicates, orphans, id sequences left behind, missing S3 files and the
+offline sync publication. Exit code 1 means an error was found. After adding a
+migration, regenerate the expected shape with `UPDATE_EXPECTED_SCHEMA=1 pytest
+tests/test_preflight.py -k expected`. The rehearsal on a restored copy of
+staging is in [docs/DATABASE_REHEARSAL.md](./docs/DATABASE_REHEARSAL.md).
+
 ## Offline sync (PowerSync, optional)
 
 Off unless `VITE_POWERSYNC_URL` is set for the frontend. To try it locally:

@@ -25,26 +25,54 @@ the shell or of increment NN as a whole, see `docs/FRONTEND_SHELL.md` /
 
 ## How to run it
 
+**Before the first run** the database move must have been rehearsed on a
+restored copy, and the preflight must report no errors on the staging
+database itself (`docs/DATABASE_REHEARSAL.md`, steps 1–6). The comparison
+then runs on the migrated staging database.
+
 1. Open the current app (`https://staging.vrinspector.com`) in one browser tab
    or on one device, and the rebuilt app's preview in another. Both must point
    at the **same staging database and S3 bucket** (PRD v2.63 §4: "same
    database, same API: no data migration"), so a project created in one shows
    up in the other after a refresh. Where the preview runs is an owner
    decision — see issue #16.
-2. Sign in to both with the same Auth0 account. Run the checklist once as an
-   **owner** of a test project; the rows marked *(viewer)* or *(inspector)*
+2. Work **only in one dedicated test project**, created for the purpose and
+   named `Parity YYYY-MM-DD`. Do not open, edit or delete anything in real
+   projects from either app during a run. Rows that create, edit and delete
+   things then touch only test data, and the test project can be archived
+   afterwards (signed records in it are kept, increment 25).
+3. Sign in to both with the same Auth0 account. Run the checklist once as an
+   **owner** of the test project; the rows marked *(viewer)* or *(inspector)*
    need a second sign-in with that role (invite a second address from the
    Members section).
-3. Work through the tables in order. For each row, do the step in the current
+4. Work through the tables in order. For each row, do the step in the current
    app, do it in the rebuilt app, and write **Pass** (same result, or the
    recorded change is acceptable), **Differs** (with a note of what you saw),
    or **Skip** (with why). A "Differs" on a row marked *Changed* means the
    decision needs revisiting, not that the port is wrong.
-4. Then do the capture-loop timing and the device pass, and fill in the
+5. Then do the capture-loop timing and the device pass, and fill in the
    sign-off block.
 
-Use a throwaway test project named `Parity YYYY-MM-DD` so the rows that
-create, edit and delete things do not touch real inspections.
+### The current app is read-only outside supervised runs
+
+Once the staging database is migrated, the current app no longer understands
+everything in it. Above all it **ignores drawing revisions** (increment
+14.5): it lists every revision of a sheet as a separate drawing, shows pins
+on superseded revisions as if they were current, and lets a pin be added to
+or moved on an old revision, which the rebuilt app treats as a record that
+must not change. It also knows nothing of ITPs, sign-offs, verified photos or
+measurements. So:
+
+* **During a supervised run** (the owner at the screen, test project only)
+  the current app may write, so the side-by-side rows can be done.
+* **At every other time** the current app is read-only: its backend connects
+  with the read-only database role from `docs/DATABASE_REHEARSAL.md` §7
+  ("Current app read-only"), so any save it tries is refused by the database
+  instead of landing in the shared data. Switching it to the writing role for
+  a run, and back afterwards, is an owner action; note both times in the
+  sign-off block.
+* Rows in §6 that create or move pins are done on a drawing **with a single
+  revision**. Uploading a new revision is tested in the rebuilt app only.
 
 ## 1. Sign-in, shell and navigation
 
@@ -226,6 +254,9 @@ checked, anything odd). The open RG-2 iPad items fold in here if still open.
 |---|---|
 | Date of the side-by-side run | |
 | Preview URL of the rebuilt app | |
+| Test project used (name, id) | |
+| Preflight on staging before the run: errors (should be 0), report kept where | |
+| Current app switched to writing role at / back to read-only at | |
 | Rows marked Differs (list the numbers) | |
 | Capture-loop medians (A / B / C, rebuilt app, seconds) | |
 | Device pass complete (yes / no, missing devices) | |

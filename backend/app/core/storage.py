@@ -182,6 +182,24 @@ class Storage:
             raise StorageUnavailable(key) from exc
         return data
 
+    def exists(self, key: str) -> bool:
+        """Whether the object is there (a ``HEAD`` request; reads nothing).
+
+        Used by the database preflight (increment 27). Raises
+        ``StorageUnavailable`` when S3 cannot be asked, so "could not check"
+        is never reported as "missing".
+        """
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=key)
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            if code in _MISSING_CODES:
+                return False
+            raise StorageUnavailable(key) from exc
+        except BotoCoreError as exc:
+            raise StorageUnavailable(key) from exc
+        return True
+
     def get_object(self, key: str) -> bytes | None:
         """The object's bytes, or ``None`` if it is missing or unreadable."""
         try:

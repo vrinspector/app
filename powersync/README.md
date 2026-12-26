@@ -75,9 +75,16 @@ loaded and the app works exactly as before.
 1. **Database (RDS):** set `rds.logical_replication = 1` in the parameter
    group (needs a reboot) and create a replication role for PowerSync:
    `CREATE ROLE powersync_repl WITH LOGIN PASSWORD '…'; GRANT rds_replication TO powersync_repl; GRANT SELECT ON ALL TABLES IN SCHEMA public TO powersync_repl;`
-2. **Publication:** created by the migration. If the migration log says
-   "Publication powersync not created", run as the tables' owner:
+2. **Publication:** created by the migration, which marks it as the app's
+   with a comment. If the migration log says "Publication powersync not
+   created", run as the tables' owner:
    `CREATE PUBLICATION powersync FOR TABLE projects, project_members, inspections, findings, photos, drawings, inspection_pins, project_areas, project_itps, itp_items, signoff_roles;`
+   `COMMENT ON PUBLICATION powersync IS 'vr-inspector: created by migration a1f6c3d9e715';`
+   A publication called `powersync` that someone else made (no such comment)
+   is never changed by the migrations. `python -m app.preflight` reports it,
+   and reports a missing publication as an error
+   (`docs/DATABASE_REHEARSAL.md`). Decide who owns it before you add the
+   comment.
 3. **Bucket storage:** an empty PostgreSQL database (same RDS instance is
    fine, separate database), e.g. `powersync_storage`.
 4. **Service:** run `journeyapps/powersync-service:1.27.2` beside the API

@@ -1720,3 +1720,39 @@ walk in `tests/demo/itp.spec.ts`.
 146. **Template limits stay stored as plain numbers** and are read back as the
      decimal that was written; that is exact for any limit of up to 15
      significant digits.
+
+## Database move: preflight and rehearsal (increment 27)
+
+No screen changes. Increment 27 adds a read-only command,
+`python -m app.preflight`, that compares a database with the shape the
+migrations build (`backend/app/preflight/expected_schema.json`) and reports
+duplicates, orphans, id sequences left behind, missing files and the offline
+sync publication before anything is migrated; the rehearsal on a restored copy
+and the tested recovery are written up in `docs/DATABASE_REHEARSAL.md`. The
+`powersync` publication migration no longer takes over a publication it did
+not create. `docs/PARITY_CHECKLIST.md` now runs in one dedicated test project,
+with the current app read-only outside supervised runs.
+
+Tests: `backend/tests/test_preflight.py` (fresh database at head, the
+reconstructed legacy schema before and after the migration, every kind of
+trouble, storage that cannot be reached, a foreign publication, the
+command-line exit codes and the guide's read-only role) and the publication
+migration test in `backend/tests/alembic/test_data_layer_baseline.py`.
+
+### Decisions for the owner (increment 27)
+
+147. **The publication migration was corrected in place** rather than by a new
+     migration: no deployed database has run it (deployment is off), and a new
+     migration could not tell the app's old publication from someone else's.
+     A local database migrated before this change shows the publication as
+     "not created by the app" until it is recreated.
+148. **The current app is kept read-only by the database**, not by asking
+     people: outside supervised side-by-side runs its backend uses the
+     read-only role in `docs/DATABASE_REHEARSAL.md` §7, so its saves fail
+     instead of landing in the shared data. Switching it for a run is an owner
+     action. Say if you would rather keep it writable and rely on the test
+     project alone.
+149. **Every duplicate, orphan and missing file is an error**, so the preflight
+     fails until each is settled or knowingly accepted; columns and tables the
+     app does not use are only warnings. File storage that cannot be reached
+     is an error too, so "not checked" is never mistaken for "all there".

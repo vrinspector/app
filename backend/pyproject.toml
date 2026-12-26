@@ -67,6 +67,10 @@ keep-runtime-typing = true
 
 [tool.coverage.run]
 source = ["app"]
+# Migrations run in Alembic subprocesses (tests/alembic), where coverage does
+# not follow; they are excluded from mypy and ruff for the same reason. The
+# preflight (increment 27) loads them in-process only to list revisions.
+omit = ["app/alembic/*"]
 dynamic_context = "test_function"
 
 [tool.coverage.report]
