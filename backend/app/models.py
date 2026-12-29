@@ -1439,6 +1439,47 @@ class InspectionAmendment(SQLModel, table=True):
     digest: str = Field(sa_column=Column(String(64), nullable=False))
 
 
+# Kinds of create that carry an operation id (increment 29).
+OPERATION_KINDS = ("inspection", "finding", "pin", "photo")
+
+
+class ClientOperation(SQLModel, table=True):
+    """One create sent with an operation id (rebuild increment 29).
+
+    A device makes the id (``Idempotency-Key`` header) before its first try
+    and keeps it for every retry. The row is written in the same transaction
+    as the record it created, per account (Auth0 ``sub``): a retry with the
+    same id and the same content gets the first result back, and the same id
+    with different content is refused. ``result_id`` names the row in the
+    table of ``kind``; there is no foreign key, so deleting that row never
+    deletes this one. Rows are only ever added.
+    """
+
+    __tablename__ = "client_operations"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_sub", "operation_id", name="uq_client_operations_user_operation"
+        ),
+        CheckConstraint(
+            "kind IN ('inspection', 'finding', 'pin', 'photo')",
+            name="ck_client_operations_kind",
+        ),
+        CheckConstraint(
+            "char_length(request_digest) = 64",
+            name="ck_client_operations_digest",
+        ),
+    )
+
+    id: int | None = Field(default=None, sa_column=_pk_column())
+    public_id: uuid.UUID | None = Field(default=None, sa_column=_public_id_column())
+    user_sub: str = Field(sa_column=Column(String(255), nullable=False))
+    operation_id: str = Field(sa_column=Column(String(100), nullable=False))
+    kind: str = Field(sa_column=Column(String(20), nullable=False))
+    request_digest: str = Field(sa_column=Column(String(64), nullable=False))
+    result_id: int = Field(sa_column=Column(Integer, nullable=False))
+    created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
+
+
 class ItpItemComment(SQLModel, table=True):
     """A dated comment on an ITP line (increment 25, decision C).
 
@@ -1499,6 +1540,7 @@ DOMAIN_TABLES: tuple[str, ...] = (
     "public_itp_generations",
     "inspection_amendments",
     "itp_item_comments",
+    "client_operations",
 )
 
 

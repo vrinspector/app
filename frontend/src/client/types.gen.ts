@@ -4094,6 +4094,14 @@ export type inspectionsListInspectionsResponse = inspectionsListInspectionsRespo
 
 export type inspectionsCreateInspectionData = {
     body: InspectionCreate;
+    headers?: {
+        /**
+         * Idempotency-Key
+         *
+         * Operation id made on the device before the first try and kept for every retry (8 to 100 letters, digits, '.', '_', ':' or '-'). A retry with the same id and content returns the first result; different content under the same id is refused with 409.
+         */
+        'Idempotency-Key'?: string | null;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/inspections';
@@ -4333,6 +4341,14 @@ export type findingsListFindingsResponse = findingsListFindingsResponses[keyof f
 
 export type findingsCreateFindingData = {
     body: FindingCreate;
+    headers?: {
+        /**
+         * Idempotency-Key
+         *
+         * Operation id made on the device before the first try and kept for every retry (8 to 100 letters, digits, '.', '_', ':' or '-'). A retry with the same id and content returns the first result; different content under the same id is refused with 409.
+         */
+        'Idempotency-Key'?: string | null;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/findings';
@@ -4573,6 +4589,14 @@ export type photosListPhotosResponse = photosListPhotosResponses[keyof photosLis
 
 export type photosRegisterPhotoData = {
     body: PhotoCreate;
+    headers?: {
+        /**
+         * Idempotency-Key
+         *
+         * Operation id made on the device before the first try and kept for every retry (8 to 100 letters, digits, '.', '_', ':' or '-'). A retry with the same id and content returns the first result; different content under the same id is refused with 409.
+         */
+        'Idempotency-Key'?: string | null;
+    };
     path?: never;
     query?: never;
     url: '/api/v1/photos';
@@ -5077,6 +5101,14 @@ export type drawingsListPinsResponse = drawingsListPinsResponses[keyof drawingsL
 
 export type drawingsCreatePinData = {
     body: PinCreate;
+    headers?: {
+        /**
+         * Idempotency-Key
+         *
+         * Operation id made on the device before the first try and kept for every retry (8 to 100 letters, digits, '.', '_', ':' or '-'). A retry with the same id and content returns the first result; different content under the same id is refused with 409.
+         */
+        'Idempotency-Key'?: string | null;
+    };
     path: {
         /**
          * Drawing Id

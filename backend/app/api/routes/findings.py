@@ -21,14 +21,19 @@ finding is always created from what was submitted; the draft is then marked
 ``confirmed`` (``edited`` when any field differs from the proposal). A draft
 backs at most one finding (409 on a second use) and must be from the same
 inspection (404 otherwise).
+
+Increment 29 (``app/api/operations.py``): ``POST`` takes an optional
+``Idempotency-Key``; a retry with the same key and content returns the first
+finding instead of making a second one.
 """
 
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
-from sqlmodel import col, select
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlmodel import Session, col, select
 
+from app.api import operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
@@ -36,6 +41,7 @@ from app.api.authz import (
     get_authorized_inspection,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.operations import OperationIdHeader
 from app.api.records import ensure_inspection_open
 from app.api.routes.ai import (
     claim_suggestion,
@@ -43,6 +49,7 @@ from app.api.routes.ai import (
     finding_draft,
     mark_confirmed,
 )
+from app.core.auth import AuthUser
 from app.models import (
     Finding,
     FindingCreate,
@@ -72,8 +79,17 @@ def list_findings(
 
 @router.post("", response_model=FindingPublic, status_code=status.HTTP_201_CREATED)
 def create_finding(
-    payload: FindingCreate, session: SessionDep, current_user: CurrentUser
+    payload: FindingCreate,
+    session: SessionDep,
+    current_user: CurrentUser,
+    response: Response,
+    idempotency_key: OperationIdHeader = None,
 ) -> Any:
+    op = operations.begin(
+        current_user, idempotency_key, "finding", payload.model_dump(mode="json")
+    )
+    if op is not None and (first := op.previous(session)) is not None:
+        return _replay(session, first, current_user, response)
     inspection = get_authorized_inspection(
         session, payload.inspection_id, current_user, roles=WRITE_ROLES
     )
@@ -116,8 +132,20 @@ def create_finding(
         )
         session.add(suggestion)
     session.add(finding)
-    session.commit()
+    if (first := operations.save(session, op, finding)) is not None:
+        return _replay(session, first, current_user, response)
     session.refresh(finding)
+    return finding
+
+
+def _replay(
+    session: Session, finding_id: int, user: AuthUser, response: Response
+) -> Finding:
+    """The finding an earlier try of this create made (increment 29)."""
+    if session.get(Finding, finding_id) is None:
+        raise operations.result_gone()
+    operations.mark_replayed(response)
+    finding, _ = get_authorized_finding(session, finding_id, user)
     return finding
 
 

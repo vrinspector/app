@@ -26,7 +26,9 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "b6e1d4f9a207"
+HEAD_REVISION = "c9f4e7a2b318"
+# The measurement revision (increment 26), just below head.
+MEASUREMENT_REVISION = "b6e1d4f9a207"
 # The closed-records revision (increment 25), just below head.
 CLOSED_REVISION = "a4c9e2f7d318"
 # The signature-review revision (increment 24), just below head.
@@ -1227,5 +1229,49 @@ def test_measurement_migration_is_additive_and_guarded(legacy_db: str) -> None:
         engine.dispose()
     assert run_alembic(legacy_db, "downgrade", CLOSED_REVISION).returncode == 0
     assert "measured_entry" not in _columns(legacy_db, "itp_items")
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+
+
+def test_client_operation_migration_is_additive_and_guarded(legacy_db: str) -> None:
+    """Increment 29: a new table only; one id per account; downgrade guarded."""
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+    assert _scalar(legacy_db, "SELECT count(*) FROM client_operations") == 0
+
+    insert = (
+        "INSERT INTO client_operations (user_sub, operation_id, kind, "
+        "request_digest, result_id) VALUES ('auth0|a', 'local-0001', '{kind}', "
+        "repeat('a', {length}), 1)"
+    )
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            with pytest.raises(IntegrityError, match="ck_client_operations_kind"):
+                conn.exec_driver_sql(insert.format(kind="drawing", length=64))
+            with pytest.raises(IntegrityError, match="ck_client_operations_digest"):
+                conn.exec_driver_sql(insert.format(kind="pin", length=3))
+            conn.exec_driver_sql(insert.format(kind="pin", length=64))
+            with pytest.raises(
+                IntegrityError, match="uq_client_operations_user_operation"
+            ):
+                conn.exec_driver_sql(insert.format(kind="photo", length=64))
+            result = run_alembic(legacy_db, "downgrade", MEASUREMENT_REVISION)
+            assert result.returncode != 0
+            assert "Refusing to downgrade c9f4e7a2b318" in (
+                result.stderr + result.stdout
+            )
+            conn.exec_driver_sql("DELETE FROM client_operations")
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", MEASUREMENT_REVISION).returncode == 0
+    assert (
+        _scalar(
+            legacy_db,
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'client_operations'",
+        )
+        == 0
+    )
     assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
     assert _material_diffs(legacy_db) == []

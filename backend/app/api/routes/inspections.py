@@ -17,14 +17,19 @@ findings, photos and their pins. New inspections always start open. Reopening
 takes ``{"reason": "..."}`` and keeps the earlier sign-off and the signed
 version in the amendment history; an inspection with history, like a
 signed-off one, cannot be deleted.
+
+Increment 29 (``app/api/operations.py``): ``POST`` takes an optional
+``Idempotency-Key``; a retry with the same key and content returns the first
+inspection instead of making a second one.
 """
 
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
-from sqlmodel import col, select
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlmodel import Session, col, select
 
+from app.api import operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
@@ -32,6 +37,7 @@ from app.api.authz import (
     require_project_member,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.operations import OperationIdHeader
 from app.api.records import (
     conflict,
     ensure_inspection_open,
@@ -40,6 +46,7 @@ from app.api.records import (
     record_reopening,
     refuse_deletion,
 )
+from app.core.auth import AuthUser
 from app.models import (
     Inspection,
     InspectionAmendment,
@@ -74,8 +81,17 @@ def list_inspections(
 
 @router.post("", response_model=InspectionPublic, status_code=status.HTTP_201_CREATED)
 def create_inspection(
-    payload: InspectionCreate, session: SessionDep, current_user: CurrentUser
+    payload: InspectionCreate,
+    session: SessionDep,
+    current_user: CurrentUser,
+    response: Response,
+    idempotency_key: OperationIdHeader = None,
 ) -> Any:
+    op = operations.begin(
+        current_user, idempotency_key, "inspection", payload.model_dump(mode="json")
+    )
+    if op is not None and (first := op.previous(session)) is not None:
+        return _replay(session, first, current_user, response)
     require_project_member(session, payload.project_id, current_user, roles=WRITE_ROLES)
     if payload.status != "open":
         raise HTTPException(
@@ -92,9 +108,20 @@ def create_inspection(
         status=payload.status,
     )
     session.add(inspection)
-    session.commit()
+    if (first := operations.save(session, op, inspection)) is not None:
+        return _replay(session, first, current_user, response)
     session.refresh(inspection)
     return _public(inspection)
+
+
+def _replay(
+    session: Session, inspection_id: int, user: AuthUser, response: Response
+) -> InspectionPublic:
+    """The inspection an earlier try of this create made (increment 29)."""
+    if session.get(Inspection, inspection_id) is None:
+        raise operations.result_gone()
+    operations.mark_replayed(response)
+    return _public(get_authorized_inspection(session, inspection_id, user))
 
 
 @router.get("/{inspection_id}", response_model=InspectionPublic)
