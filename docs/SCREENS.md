@@ -1756,3 +1756,40 @@ migration test in `backend/tests/alembic/test_data_layer_baseline.py`.
      fails until each is settled or knowingly accepted; columns and tables the
      app does not use are only warnings. File storage that cannot be reached
      is an error too, so "not checked" is never mistaken for "all there".
+
+## Deployment settings made safe (increment 28)
+
+No screen changes. Deployment stays switched off (REBUILD_PLAN.md rule 9);
+this increment only makes the settings refuse unsafe combinations, so a
+server set up at RG-3 cannot quietly start against the wrong resources.
+Every setting and every refusal is listed in `deployment.md`.
+
+- Every server says what it is (`ENVIRONMENT`: local, preview, staging,
+  production); a deployed server must be given its addresses, bucket, region
+  and email settings, and refuses placeholders.
+- A preview refuses to start on the operational database host, bucket, Auth0
+  tenant or API audience, and emails only approved test addresses; others are
+  logged as "skipped" in the member and sign-off email history.
+- Signing-link tokens are removed from logs and error reports; the signing
+  page asks the browser not to pass its address on.
+- The public Adminer (database admin) route is gone; Adminer is local only.
+
+### Decisions for the owner (increment 28)
+
+150. **A preview must be told the operational database hosts and Auth0
+     tenants** (`OPERATIONAL_DATABASE_HOSTS`, `OPERATIONAL_AUTH0_DOMAINS`), or
+     it will not start. The code cannot know the real ones without putting them
+     in the repository; the current app's staging bucket `vrinspector-files`
+     is the only operational name built in, because it is already in the
+     transfer package.
+151. **A preview on the same database server as staging is refused**, even
+     with a different database name, since one mistake there touches
+     operational data. Give a preview its own database server.
+152. **A preview with no approved addresses sends no email at all** rather
+     than refusing to start; the send log shows what would have gone out.
+153. **Deployed servers need a public `https://` address** for
+     `FRONTEND_HOST` and `APP_PUBLIC_URL`, because signing links are built
+     from it. A preview run on a laptop is a local machine, not a preview.
+154. **The proxy's access log drops request paths entirely** (it cannot
+     redact part of one); the API's own access log keeps them with the token
+     replaced by `[redacted]`.

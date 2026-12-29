@@ -157,6 +157,20 @@ def build_message(*, recipient: str, rendered: RenderedEmail) -> EmailMessage:
 # --- Send log + delivery ------------------------------------------------------
 
 
+PREVIEW_NOT_APPROVED = (
+    "Preview server: not an approved test address (PREVIEW_EMAIL_ALLOWLIST)"
+)
+
+
+def not_sent_reason(recipient: str) -> str | None:
+    """Why this server will not send to ``recipient``, or ``None`` if it will."""
+    if not settings.emails_enabled:
+        return "Email is not configured on this server"
+    if not settings.email_allowed(recipient):
+        return PREVIEW_NOT_APPROVED
+    return None
+
+
 def queue_email(
     session: Session,
     *,
@@ -171,17 +185,18 @@ def queue_email(
 
     The row is ``queued`` when SMTP is configured (the caller then schedules
     :func:`deliver`) and ``skipped`` otherwise, so an unconfigured environment
-    still shows what would have been sent.
+    still shows what would have been sent. On a preview server, mail to an
+    address that is not on PREVIEW_EMAIL_ALLOWLIST is ``skipped`` too.
     """
-    enabled = settings.emails_enabled
+    reason = not_sent_reason(recipient)
     log = EmailSendLog(
         project_id=project_id,
         email_type=email_type,
         related_id=related_id,
         recipient=recipient,
         subject=rendered.subject[:255],
-        status="queued" if enabled else "skipped",
-        error=None if enabled else "Email is not configured on this server",
+        status="skipped" if reason else "queued",
+        error=reason,
         triggered_by=triggered_by,
     )
     session.add(log)
@@ -195,6 +210,15 @@ def deliver(log_id: int, rendered: RenderedEmail) -> None:
     with Session(engine) as session:
         log = session.get(EmailSendLog, log_id)
         if log is None or log.status != "queued":
+            return
+        # Checked again at send time: a preview never mails anyone else, even
+        # for a row queued before its allowlist changed.
+        reason = not_sent_reason(log.recipient)
+        if reason:
+            log.status = "skipped"
+            log.error = reason
+            session.add(log)
+            session.commit()
             return
         try:
             message = build_message(recipient=log.recipient, rendered=rendered)

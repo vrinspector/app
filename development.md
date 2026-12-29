@@ -87,7 +87,7 @@ Application, with the frontend and API served by FastAPI: <http://localhost:8000
 
 Automatic interactive API documentation with Swagger UI: <http://localhost:8000/docs>
 
-Adminer, database web administration: <http://localhost:8080>
+Adminer, database web administration (this machine only, never on a server): <http://localhost:8080>
 
 Traefik UI, to see how the routes are being handled by the proxy: <http://localhost:8090>
 
@@ -165,7 +165,7 @@ It prints how many photos were verified and lists the others with the reason. It
 
 Since increment 24 a hold point is released only by the signer named on its sign-off role, never by the person who recorded its result. Before the side-by-side run, open **Sign-off roles** on each project and give every role used on a hold point a signer email. Hold points whose result was recorded before increment 24 have no recorder on file; they wait until someone records the result again (tap the same result). No command is needed.
 
-Do not store deployment secrets in `.env`. Configure them as described in the [FastAPI Cloud deployment guide](./deployment.md) or the [Docker Compose deployment guide](./deployment-docker-compose.md).
+Do not store deployment secrets in `.env`. Every server setting is listed, with placeholders, in [deployment.md](./deployment.md); real values are entered on the server at RG-3.
 
 ## Checking a database before a move
 
