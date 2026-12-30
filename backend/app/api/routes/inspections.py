@@ -29,13 +29,14 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlmodel import Session, col, select
 
-from app.api import operations
+from app.api import conflicts, operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
     get_authorized_inspection,
     require_project_member,
 )
+from app.api.conflicts import ChangedAtHeader, IfMatchHeader
 from app.api.deps import CurrentUser, SessionDep
 from app.api.operations import OperationIdHeader
 from app.api.records import (
@@ -137,6 +138,8 @@ def update_inspection(
     payload: InspectionUpdate,
     session: SessionDep,
     current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> Any:
     inspection = get_authorized_inspection(
         session, inspection_id, current_user, roles=WRITE_ROLES
@@ -146,28 +149,67 @@ def update_inspection(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to update"
         )
-    ensure_inspection_open(inspection, session)
+    # Increment 30: an offline edit is applied only to the version it was
+    # made against; otherwise both versions are kept for review.
+    edit = conflicts.offline_edit(if_match, changed_at)
+    inspection = conflicts.lock_row(session, inspection)
+    target = _target(inspection)
+    if not conflicts.guarded(
+        session,
+        target,
+        updates,
+        edit,
+        current_user,
+        lambda: ensure_inspection_open(inspection),
+    ) or not conflicts.check(session, target, updates, edit, current_user):
+        return _public(inspection)
     inspection.sqlmodel_update(updates)
+    conflicts.stamp(inspection, current_user)
     session.add(inspection)
     session.commit()
     session.refresh(inspection)
     return _public(inspection)
 
 
+def _target(inspection: Inspection) -> conflicts.Target:
+    return conflicts.Target(
+        table="inspections",
+        row=inspection,
+        project_id=inspection.project_id,
+        label=f"Inspection “{inspection.title}”",
+    )
+
+
 @router.delete("/{inspection_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_inspection(
-    inspection_id: int, session: SessionDep, current_user: CurrentUser
+    inspection_id: int,
+    session: SessionDep,
+    current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> None:
     inspection = get_authorized_inspection(
         session, inspection_id, current_user, roles=WRITE_ROLES
     )
+    edit = conflicts.offline_edit(if_match, changed_at)
     lock_inspection(session, inspection)
+    inspection = conflicts.lock_row(session, inspection)
     assert inspection.id is not None
-    refuse_deletion(
-        "inspection",
-        inspection_records(session, [inspection.id]),
-        instead="Its findings and photos stay on record.",
+    target = _target(inspection)
+    inspection_id_ = inspection.id
+    conflicts.guarded(
+        session,
+        target,
+        None,
+        edit,
+        current_user,
+        lambda: refuse_deletion(
+            "inspection",
+            inspection_records(session, [inspection_id_]),
+            instead="Its findings and photos stay on record.",
+        ),
     )
+    conflicts.check_delete(session, target, edit, current_user)
     session.delete(inspection)
     session.commit()
 

@@ -615,3 +615,152 @@ describe("offline retries never duplicate (increment 29)", () => {
     ])
   })
 })
+
+describe("offline conflicts are never silent (increment 30)", () => {
+  function versionedStore() {
+    const base = memoryStore()
+    const versions = new Map<string, number>()
+    const records: { outcome: string; detail: string }[] = []
+    const store: UploadStore = {
+      ...base.store,
+      versionAfter: async (table, id, from) =>
+        versions.get(`${table}:${id}@${from}`),
+      noteVersion: async (table, id, from, next) => {
+        versions.set(`${table}:${id}@${from}`, next)
+      },
+      record: async (entry) => {
+        records.push({ outcome: entry.outcome, detail: entry.detail })
+      },
+    }
+    return { ...base, store, versions, records }
+  }
+
+  const edit = (overrides: Partial<QueuedChange> = {}): QueuedChange => ({
+    table: "itp_items",
+    op: "PATCH",
+    id: "31",
+    opData: { status: "pass" },
+    previousValues: { row_version: 4 },
+    metadata: JSON.stringify({
+      queued_at: "2026-12-30T07:00:00.000Z",
+      action: "Recorded Pass",
+    }),
+    ...overrides,
+  })
+
+  it("sends the version the inspector saw and when the change was made", async () => {
+    const { store } = versionedStore()
+    const { sent, transport } = fakeApi(() => ({
+      status: 200,
+      body: { id: 31, row_version: 5 },
+    }))
+    expect(await uploadChange(edit(), transport, store)).toBe("done")
+    expect(sent[0]).toMatchObject({
+      method: "PUT",
+      path: "/itp-items/31",
+      ifMatch: 4,
+      changedAt: "2026-12-30T07:00:00.000Z",
+    })
+  })
+
+  it("never reads the server first to overwrite it (no last write wins)", async () => {
+    const { store, records } = versionedStore()
+    const { sent, transport } = fakeApi(() => ({
+      status: 200,
+      body: { row_version: 3 },
+    }))
+    const change = edit({
+      table: "findings",
+      id: "9",
+      opData: { title: "Crack" },
+      previousValues: { row_version: 2, updated_at: "2026-12-01T00:00:00Z" },
+    })
+    await uploadChange(change, transport, store)
+    expect(sent.map((r) => r.method)).toEqual(["PUT"])
+    expect(records).toEqual([{ outcome: "applied", detail: "" }])
+  })
+
+  it("keeps a change the server held for review, and moves on", async () => {
+    const { store, rejections, records } = versionedStore()
+    const { transport } = fakeApi(() => ({
+      status: 409,
+      body: { detail: "Someone changed this on the server" },
+      conflictId: "12",
+    }))
+    expect(await uploadChange(edit(), transport, store)).toBe("rejected")
+    expect(rejections).toHaveLength(1)
+    expect(records).toEqual([
+      { outcome: "held", detail: "Someone changed this on the server" },
+    ])
+  })
+
+  it("a device's own second edit is sent against the version its first made", async () => {
+    const { store } = versionedStore()
+    let version = 4
+    const { sent, transport } = fakeApi((request) => {
+      if (request.ifMatch !== version) {
+        return { status: 409, body: { detail: "changed" }, conflictId: "1" }
+      }
+      version += 1
+      return { status: 200, body: { row_version: version } }
+    })
+    // Both were queued against the copy's version 4.
+    expect(await uploadChange(edit(), transport, store)).toBe("done")
+    expect(
+      await uploadChange(
+        edit({ opData: { notes: "Checked twice" } }),
+        transport,
+        store,
+      ),
+    ).toBe("done")
+    expect(sent.map((r) => r.ifMatch)).toEqual([4, 5])
+  })
+
+  it("a change with two requests sends the second against the first's version", async () => {
+    const { store } = versionedStore()
+    let version = 2
+    const { sent, transport } = fakeApi(() => {
+      version += 1
+      return { status: 200, body: { row_version: version } }
+    })
+    const change = edit({
+      table: "findings",
+      id: "9",
+      opData: { title: "Crack", status: "in-progress" },
+      previousValues: { row_version: 2 },
+    })
+    expect(await uploadChange(change, transport, store)).toBe("done")
+    expect(sent.map((r) => [r.method, r.ifMatch])).toEqual([
+      ["PUT", 2],
+      ["PATCH", 3],
+    ])
+  })
+
+  it("a change queued before row versions were kept is sent as before", async () => {
+    const { store } = versionedStore()
+    const { sent, transport } = fakeApi(() => ({ status: 200, body: {} }))
+    await uploadChange(edit({ previousValues: undefined }), transport, store)
+    expect(sent[0].ifMatch).toBeUndefined()
+  })
+
+  it("creates carry no version", async () => {
+    const { store } = versionedStore()
+    const { sent, transport } = fakeApi(() => ({
+      status: 201,
+      body: { id: 3, row_version: 1 },
+    }))
+    await uploadChange(
+      {
+        table: "findings",
+        op: "PUT",
+        id: "local-a",
+        opData: { inspection_id: "1", title: "New", priority: "low" },
+        previousValues: { row_version: 1 },
+      },
+      transport,
+      store,
+    )
+    expect(sent[0].ifMatch).toBeUndefined()
+    expect(sent[0].operationId).toBe("local-a")
+  })
+})

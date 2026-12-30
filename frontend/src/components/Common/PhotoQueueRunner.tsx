@@ -1,3 +1,4 @@
+import { useAuth0 } from "@auth0/auth0-react"
 import type { CommonPowerSyncDatabase } from "@powersync/common"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useRef } from "react"
@@ -13,6 +14,8 @@ import type {
   RegisterBody,
 } from "@/lib/photoQueue/process"
 import { useSync } from "@/lib/sync/context"
+import { claimCopyOnce } from "@/lib/sync/owner"
+import { clearEveryOfflineCopy } from "@/lib/sync/signout"
 import { OPERATION_HEADER } from "@/lib/sync/upload"
 import { extractErrorMessage } from "@/utils"
 
@@ -89,6 +92,7 @@ export function apiPhotoDeps(
 
 export function PhotoQueueRunner() {
   const { db, snapshot } = useSync()
+  const ownerSub = useAuth0().user?.sub ?? ""
   const queue = usePhotoQueue()
   const online = useOnline()
   const queryClient = useQueryClient()
@@ -97,6 +101,11 @@ export function PhotoQueueRunner() {
 
   const run = useCallback(async () => {
     if (typeof navigator !== "undefined" && navigator.onLine === false) return
+    // Increment 30: never send photos left by the last person on this device
+    // (the copy is cleared first when it is someone else's).
+    if (!ownerSub || !(await claimCopyOnce(ownerSub, clearEveryOfflineCopy))) {
+      return
+    }
     const before = photoQueue.getSnapshot().failed
     const result = await photoQueue.drain(deps)
     if (result.uploaded.length > 0) {
@@ -112,7 +121,7 @@ export function PhotoQueueRunner() {
         "A photo was not accepted by the server. It is still on this device: open the sync panel to see why, then Retry or delete it.",
       )
     }
-  }, [deps, queryClient, showSuccessToast, showErrorToast])
+  }, [deps, queryClient, showSuccessToast, showErrorToast, ownerSub])
 
   // A photo left "uploading" by a tab that closed goes back in line.
   useEffect(() => {

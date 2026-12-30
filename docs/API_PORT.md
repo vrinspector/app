@@ -529,6 +529,47 @@ the routes behave exactly as before.
   deleted" when the record is gone.
 - Edits and deletes carry no operation id (increment 30 deals with them).
 
+## Offline conflicts are never silent (increment 30)
+
+`InspectionPublic`, `FindingPublic`, `PinPublic` and `ItpItemPublic` gain
+`row_version` (and `ItpItemPublic` `open_conflicts`). The edit routes take two
+optional headers: `If-Match: <row_version>` (the version the change was made
+on) and `X-Changed-At` (ISO time it was made on the device). Without
+`If-Match` they behave exactly as before.
+
+| Route | Kept as |
+|---|---|
+| `PUT /inspections/{id}`, `DELETE /inspections/{id}` | edit / delete |
+| `PUT /findings/{id}`, `PATCH /findings/{id}/status`, `PATCH /findings/{id}/resolve`, `DELETE /findings/{id}` | edit / delete |
+| `PUT /pins/{id}`, `DELETE /pins/{id}` | edit / delete |
+| `PUT /itp-items/{id}` | edit |
+
+With `If-Match`, with the row locked in one transaction:
+
+- version matches → applied as before (the answer carries the new
+  `row_version`);
+- version moved on, but the row already holds exactly what the change sets →
+  200 with the row as it is, nothing written (a retry after a lost reply);
+- otherwise **409**, nothing applied or merged, the change is kept in
+  `sync_conflicts` (`reason: changed`) and its id is in the
+  `X-Sync-Conflict` response header (exposed to the browser by CORS);
+- a change the record's lock rules refuse with 409 — signed or signed-off
+  records (`reason: signed`), a pin on a superseded drawing
+  (`reason: superseded`) — is kept the same way before the 409 goes back.
+- `If-Match` that is not a whole number → 422.
+
+A line with an open conflict takes no signature: in-app signing answers 409,
+a signing link shows it as waiting, and the ITP's `completion_blockers` list
+it.
+
+    GET  /projects/{id}/sync-conflicts[?state=open|resolved|all]  → list (members)
+    GET  /sync-conflicts/{id}                                       → one (members)
+    POST /sync-conflicts/{id}/resolve {keep: "server"|"offline", note?} → owner only
+
+`keep: "offline"` (only for `reason: changed`) applies the kept values through
+the same route and rules, in the chooser's name; if they refuse, the conflict
+stays open and their error is returned. A settled conflict answers 409.
+
 ## Authorization (carried over from the July 2026 hardening)
 
 * Every object is reached through its project; non-members get **404** with

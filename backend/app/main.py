@@ -43,6 +43,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Increment 30: the offline queue reads which conflict kept its change.
+    expose_headers=["X-Sync-Conflict"],
 )
 
 

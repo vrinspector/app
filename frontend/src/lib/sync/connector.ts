@@ -17,6 +17,9 @@ import { parseWriteMetadata } from "./localWrites"
 import {
   type ApiRequest,
   type AuditRecord,
+  CHANGED_AT_HEADER,
+  CONFLICT_HEADER,
+  IF_MATCH_HEADER,
   OPERATION_HEADER,
   type QueuedChange,
   type Transport,
@@ -73,6 +76,28 @@ export function sqlUploadStore(db: SqlRunner): UploadStore {
         ],
       )
     },
+    async versionAfter(table, id, base) {
+      const row = await db.getOptional<{ version: number | string }>(
+        "SELECT version FROM row_versions WHERE table_name = ? AND row_id = ? " +
+          "AND base_version = ?",
+        [table, id, base],
+      )
+      if (!row) return undefined
+      const value = Number(row.version)
+      return Number.isInteger(value) ? value : undefined
+    },
+    async noteVersion(table, id, base, next) {
+      await db.execute(
+        "DELETE FROM row_versions WHERE table_name = ? AND row_id = ? " +
+          "AND base_version = ?",
+        [table, id, base],
+      )
+      await db.execute(
+        "INSERT INTO row_versions (id, table_name, row_id, base_version, " +
+          "version, created_at) VALUES (uuid(), ?, ?, ?, ?, ?)",
+        [table, id, base, next, new Date().toISOString()],
+      )
+    },
     async record(entry: AuditRecord) {
       const meta = parseWriteMetadata(entry.change.metadata)
       await db.execute(
@@ -112,6 +137,10 @@ export function fetchTransport(
     if (token) headers.Authorization = `Bearer ${token}`
     if (request.body !== undefined) headers["Content-Type"] = "application/json"
     if (request.operationId) headers[OPERATION_HEADER] = request.operationId
+    if (request.ifMatch !== undefined) {
+      headers[IF_MATCH_HEADER] = String(request.ifMatch)
+    }
+    if (request.changedAt) headers[CHANGED_AT_HEADER] = request.changedAt
     const response = await fetchImpl(`${base}${request.path}`, {
       method: request.method,
       headers,
@@ -127,7 +156,10 @@ export function fetchTransport(
         body = { detail: text.slice(0, 500) }
       }
     }
-    return { status: response.status, body }
+    const conflictId = response.headers?.get?.(CONFLICT_HEADER) ?? undefined
+    return conflictId
+      ? { status: response.status, body, conflictId }
+      : { status: response.status, body }
   }
 }
 

@@ -33,13 +33,14 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlmodel import Session, col, select
 
-from app.api import operations
+from app.api import conflicts, operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
     get_authorized_finding,
     get_authorized_inspection,
 )
+from app.api.conflicts import ChangedAtHeader, IfMatchHeader
 from app.api.deps import CurrentUser, SessionDep
 from app.api.operations import OperationIdHeader
 from app.api.records import ensure_inspection_open
@@ -57,6 +58,7 @@ from app.models import (
     FindingResolve,
     FindingStatusUpdate,
     FindingUpdate,
+    Inspection,
 )
 
 router = APIRouter(prefix="/findings", tags=["findings"])
@@ -157,23 +159,66 @@ def read_finding(
     return finding
 
 
+def _target(finding: Finding, inspection: Inspection) -> conflicts.Target:
+    return conflicts.Target(
+        table="findings",
+        row=finding,
+        project_id=inspection.project_id,
+        label=f"Finding “{finding.title}”",
+    )
+
+
+def _offline_gate(
+    session: Session,
+    finding: Finding,
+    inspection: Inspection,
+    values: dict[str, Any],
+    user: AuthUser,
+    if_match: str | None,
+    changed_at: str | None,
+) -> tuple[Finding, bool]:
+    """Increment 30: lock the finding and decide whether this edit applies.
+
+    ``(finding, False)``: it already says this; answer it as it is.
+    """
+    edit = conflicts.offline_edit(if_match, changed_at)
+    finding = conflicts.lock_row(session, finding)
+    target = _target(finding, inspection)
+    apply = conflicts.guarded(
+        session,
+        target,
+        values,
+        edit,
+        user,
+        lambda: ensure_inspection_open(inspection, session),
+    ) and conflicts.check(session, target, values, edit, user)
+    return finding, apply
+
+
 @router.put("/{finding_id}", response_model=FindingPublic)
 def update_finding(
     finding_id: int,
     payload: FindingUpdate,
     session: SessionDep,
     current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> Any:
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection, session)
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to update"
         )
+    finding, apply = _offline_gate(
+        session, finding, inspection, updates, current_user, if_match, changed_at
+    )
+    if not apply:
+        return finding
     finding.sqlmodel_update(updates)
+    conflicts.stamp(finding, current_user)
     session.add(finding)
     session.commit()
     session.refresh(finding)
@@ -182,12 +227,27 @@ def update_finding(
 
 @router.delete("/{finding_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_finding(
-    finding_id: int, session: SessionDep, current_user: CurrentUser
+    finding_id: int,
+    session: SessionDep,
+    current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> None:
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection, session)
+    edit = conflicts.offline_edit(if_match, changed_at)
+    finding = conflicts.lock_row(session, finding)
+    target = _target(finding, inspection)
+    conflicts.guarded(
+        session,
+        target,
+        None,
+        edit,
+        current_user,
+        lambda: ensure_inspection_open(inspection, session),
+    )
+    conflicts.check_delete(session, target, edit, current_user)
     session.delete(finding)  # pins referencing it go to finding_id = NULL
     session.commit()
 
@@ -213,17 +273,30 @@ def set_finding_status(
     payload: FindingStatusUpdate,
     session: SessionDep,
     current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> Any:
     """Block 8A: move a finding between open / in-progress / resolved."""
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection, session)
+    finding, apply = _offline_gate(
+        session,
+        finding,
+        inspection,
+        {"status": payload.status},
+        current_user,
+        if_match,
+        changed_at,
+    )
+    if not apply:
+        return finding
     if payload.status == "resolved":
         _mark_resolved(finding, current_user_email=current_email(current_user))
     else:
         finding.status = payload.status
         _clear_resolution(finding)
+    conflicts.stamp(finding, current_user)
     session.add(finding)
     session.commit()
     session.refresh(finding)
@@ -236,12 +309,24 @@ def resolve_finding(
     payload: FindingResolve,
     session: SessionDep,
     current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> Any:
     """Block 8A: resolve with optional notes; records who and when."""
     finding, inspection = get_authorized_finding(
         session, finding_id, current_user, roles=WRITE_ROLES
     )
-    ensure_inspection_open(inspection, session)
+    finding, apply = _offline_gate(
+        session,
+        finding,
+        inspection,
+        {"status": "resolved", "resolution_notes": payload.resolution_notes},
+        current_user,
+        if_match,
+        changed_at,
+    )
+    if not apply:
+        return finding
     _mark_resolved(
         finding,
         current_user_email=current_email(current_user),
@@ -249,6 +334,7 @@ def resolve_finding(
     )
     if payload.resolution_notes is None:
         finding.resolution_notes = None
+    conflicts.stamp(finding, current_user)
     session.add(finding)
     session.commit()
     session.refresh(finding)

@@ -48,6 +48,7 @@ export const SYNCED_COLUMNS: Record<string, Record<string, ColumnKind>> = {
     signed_off_at: "text",
     created_at: "text",
     updated_at: "text",
+    row_version: "integer",
   },
   findings: {
     public_id: "text",
@@ -63,6 +64,7 @@ export const SYNCED_COLUMNS: Record<string, Record<string, ColumnKind>> = {
     discipline: "text",
     created_at: "text",
     updated_at: "text",
+    row_version: "integer",
   },
   photos: {
     public_id: "text",
@@ -115,6 +117,7 @@ export const SYNCED_COLUMNS: Record<string, Record<string, ColumnKind>> = {
     carried_from_pin_id: "text",
     created_by: "text",
     created_at: "text",
+    row_version: "integer",
   },
   project_areas: {
     public_id: "text",
@@ -163,6 +166,7 @@ export const SYNCED_COLUMNS: Record<string, Record<string, ColumnKind>> = {
     measured_value: "text",
     created_at: "text",
     updated_at: "text",
+    row_version: "integer",
   },
   signoff_roles: {
     project_id: "text",
@@ -175,6 +179,18 @@ export const SYNCED_COLUMNS: Record<string, Record<string, ColumnKind>> = {
 
 /** Local-only bookkeeping for the upload queue (see upload.ts). */
 export const LOCAL_ONLY_COLUMNS: Record<string, Record<string, ColumnKind>> = {
+  /**
+   * Increment 30: the version this device's own uploaded edits moved a row
+   * on to, from the version its copy had, so its next edit of that row is
+   * sent against it (and is not taken for someone else's change).
+   */
+  row_versions: {
+    table_name: "text",
+    row_id: "text",
+    base_version: "integer",
+    version: "integer",
+    created_at: "text",
+  },
   local_id_map: {
     table_name: "text",
     local_id: "text",
@@ -192,8 +208,10 @@ export const LOCAL_ONLY_COLUMNS: Record<string, Record<string, ColumnKind>> = {
   },
   /**
    * Increment 19: the sync history — one line per uploaded change: applied,
-   * overwrote a newer server version (last write wins; `replaced` keeps the
-   * server's values), or refused (the API's reason).
+   * overwrote a newer server version (last write wins, only for changes
+   * queued before increment 30; `replaced` keeps the server's values), held
+   * (increment 30: the server kept both versions for review), or refused
+   * (the API's reason).
    */
   sync_audit: {
     table_name: "text",
@@ -212,9 +230,10 @@ export const LOCAL_ONLY_COLUMNS: Record<string, Record<string, ColumnKind>> = {
 
 /**
  * Increment 19: tables the device can write offline record when and what each
- * write was (`_metadata`, see localWrites.ts); findings and inspections also
- * keep the `updated_at` the change was made against, for the last-write-wins
- * check in upload.ts.
+ * write was (`_metadata`, see localWrites.ts) and keep the `row_version` the
+ * change was made against: increment 30 sends it as `If-Match`, so the server
+ * applies the change only to that version and keeps both otherwise (findings
+ * and inspections also keep `updated_at`, for changes queued before that).
  */
 const WRITE_OPTIONS: Record<
   string,
@@ -222,11 +241,20 @@ const WRITE_OPTIONS: Record<
 > = {
   inspections: {
     trackMetadata: true,
-    trackPrevious: { columns: ["updated_at"] },
+    trackPrevious: { columns: ["updated_at", "row_version"] },
   },
-  findings: { trackMetadata: true, trackPrevious: { columns: ["updated_at"] } },
-  inspection_pins: { trackMetadata: true },
-  itp_items: { trackMetadata: true },
+  findings: {
+    trackMetadata: true,
+    trackPrevious: { columns: ["updated_at", "row_version"] },
+  },
+  inspection_pins: {
+    trackMetadata: true,
+    trackPrevious: { columns: ["row_version"] },
+  },
+  itp_items: {
+    trackMetadata: true,
+    trackPrevious: { columns: ["row_version"] },
+  },
 }
 
 /** Indexes on the foreign keys the screens filter by. */
@@ -246,6 +274,7 @@ const INDEXES: Record<string, Record<string, string[]>> = {
   itp_items: { itp: ["project_itp_id"] },
   signoff_roles: { project: ["project_id"] },
   local_id_map: { local: ["table_name", "local_id"] },
+  row_versions: { row: ["table_name", "row_id"] },
   sync_audit: { when: ["created_at"] },
 }
 

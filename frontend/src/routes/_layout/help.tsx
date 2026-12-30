@@ -671,18 +671,34 @@ function Help() {
             Each upload is checked by the server exactly as if you were online.
             The <strong>Sync history</strong> in the same panel lists every
             change this device uploaded. Two kinds are flagged: a change the
-            server <strong>did not accept</strong> (for example, the inspection
-            was signed off meanwhile — the server&apos;s version is shown
-            instead), and a change that{" "}
-            <strong>replaced someone else&apos;s</strong> newer edit, because
-            the later change wins; the history keeps their values so nothing is
-            lost silently.
+            server <strong>did not accept</strong> (for example, you are no
+            longer on the project — the server&apos;s version is shown instead),
+            and a change <strong>kept for review</strong>.
+          </p>
+          <p data-testid="help-offline-conflicts">
+            <strong>When two people change the same thing.</strong> Each change
+            made without signal remembers which version of the record it was
+            made on. If someone else changed that record in the meantime — for
+            example, two inspectors recorded the same ITP line differently, or
+            moved the same pin — the server does not mix the two and does not
+            let the later one win. The first change to arrive stands; the other
+            is <strong>kept for review</strong> with both versions, who made
+            each and when. The same happens when the record was signed or signed
+            off meanwhile, or its drawing was replaced by a new revision. New
+            findings, pins and photos are not affected: they always upload. A
+            project owner sees these under{" "}
+            <strong>Offline changes to review</strong> on the project page and
+            chooses <strong>Keep the server&apos;s version</strong> or{" "}
+            <strong>Use the offline version</strong>. An ITP line with a change
+            waiting for review cannot be signed until the owner has chosen.
           </p>
           <Note>
             <strong>Before signing out</strong>, wait for{" "}
             <strong>Synced</strong>. Signing out removes this device&apos;s
             copy, including changes and photos not uploaded yet; the app warns
-            you first.
+            you first. On a shared tablet the next person never sees the last
+            person&apos;s copy: if signing out could not finish, the app clears
+            it before the next person&apos;s projects open.
           </Note>
         </HelpSection>
 

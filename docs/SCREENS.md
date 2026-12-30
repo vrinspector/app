@@ -1371,7 +1371,7 @@ except the **Offline** chip, which shows in every build.
 | Sync panel (tap the chip) | Waiting count, last synced, connection, **Sync now** (reconnects: uploads what is waiting and fetches the latest; disabled with no connection), and the **Sync history**: every change this device uploaded, newest first — applied, *refused* (brick, with the API's reason; the server's version is shown instead) or *replaced a newer server change* (copper, with the server values it replaced). **Clear** empties the history |
 | Saving offline | With no connection and sync on: **Log finding / Edit finding** write to the device (`saveFindingOffline` / `updateFindingOffline`), **placing** and **moving** a pin likewise (`placePinOffline` / `movePinOffline`). Mutations run with `networkMode: "always"` so they do not sit paused. The pin → finding capture loop does not chain offline (a finding links to a pin the server has numbered). Photos, status changes, resolving, deleting and sign-offs still need a connection |
 | Unsynced markers | Findings: **Not uploaded yet** badge (`data-unsynced`), actions hidden until uploaded. Pins: dashed border + small upload badge, "— not uploaded yet" in the accessible name; tapping one explains it opens once uploaded. Implemented by laying the device's waiting rows over the API's list (`lib/sync/merge.ts`); once the queue empties every query is refetched and the overlay drops away |
-| Last write wins | Before an edit of a finding or inspection is sent, the queue reads the server's row; if its `updated_at` moved on since the device's copy (tracked with PowerSync `trackPrevious`), the edit is still applied but the history keeps the replaced values (`sync_audit.replaced`). Each write carries `_metadata` (`trackMetadata`) with when it was made and a one-line description for the history |
+| Last write wins (replaced by increment 30) | Before an edit of a finding or inspection is sent, the queue reads the server's row; if its `updated_at` moved on since the device's copy (tracked with PowerSync `trackPrevious`), the edit is still applied but the history keeps the replaced values (`sync_audit.replaced`). Each write carries `_metadata` (`trackMetadata`) with when it was made and a one-line description for the history |
 | Sign-out | If changes are waiting: "Changes not uploaded yet — signing out deletes them" with **Sign out anyway** |
 | Help | New "Without signal" section |
 | Capacitor | Evaluated, not added: `docs/CAPACITOR_EVALUATION.md` |
@@ -1824,3 +1824,54 @@ repeat with the record it already made:
      different picture under the same id is refused.
 158. **Edits and deletes carry no operation id** in this increment; how a
      phone's offline edit meets someone else's change is increment 30.
+
+## Offline conflicts are never silent (increment 30)
+
+Before, an edit made with no signal replaced whatever someone else had saved
+meanwhile (the later change won; the sync history kept the old values). Now
+nothing made offline overwrites anything:
+
+- every offline edit remembers the version of the record it was made on; the
+  server applies it only if the record is still that version;
+- if someone changed it first — two inspectors recorded one ITP line
+  differently, set different conditions on a release, entered different
+  readings, moved the same pin, or one deleted a finding the other edited —
+  the first change stands and **nothing is merged**: the second is kept on
+  the server with both versions, who made each and when;
+- the same happens to an offline change to something signed or signed off
+  meanwhile, or to a pin whose drawing was replaced by a new revision;
+- new findings, pins and photos are not edits and still upload;
+- the phone's sync history shows the change as **kept for review**
+  (copper), with the server's reason.
+
+| Piece | What |
+|---|---|
+| Project page | **Offline changes to review (N)** — only when there is something to review. Each card: the record, why it was kept, **On the server** and **Made offline** side by side with who and when. Owners: **Keep the server's version** / **Use the offline version** (the second only when the record simply changed; a signed record or replaced drawing can only be noted). Others: "A project owner chooses which version stands." |
+| ITP line | A note that a change made offline disagrees with the line; **Sign as …** is disabled until it is settled. The signing link shows the line as waiting, and the ITP's completion reasons list it |
+| Sync panel | New outcome **kept for review**, counted in the chip's attention count |
+| Shared tablet | The device's copy belongs to the person it was made for. If sign-out could not finish clearing it, or someone else signs in, it is cleared before anything opens or uploads; if it cannot be cleared, nothing opens |
+| Help | "When two people change the same thing" under Without signal; a line on shared tablets |
+| Demo | One sample conflict on the first sample finding |
+
+### Decisions for the owner (increment 30)
+
+159. **Nothing is merged automatically, notes and titles included.** The
+     increment named results, releases, readings, positions and deletions;
+     the simpler and safer rule covers every field: any offline edit to a
+     record that changed since is kept for review. If this produces too many
+     trivial reviews in the pilot (two people fixing a typo), a field-by-field
+     merge for plain text can be added later.
+160. **The first change to reach the server stands until someone chooses.**
+     The server cannot know which person was "right"; it keeps both.
+161. **Only a project owner chooses.** Inspectors and viewers see the list.
+162. **Choosing "Use the offline version" records it in the owner's name**:
+     the owner is the one deciding the line says this. Under decision A they
+     then cannot release that hold point themselves. If the line's rules
+     refuse the offline value (a reading in the wrong format, the line was
+     signed since), the conflict stays open with the reason.
+163. **A change to something signed, or to a pin on a replaced drawing, can
+     only be noted.** Make the change on the current record instead.
+164. **A device's own earlier edit is not a conflict.** Two edits of the same
+     line on one phone upload one after the other.
+165. **Kept conflicts are kept for good**, like the rest of the record; they
+     are marked settled, never deleted.

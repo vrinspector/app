@@ -69,6 +69,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
+from app.api import conflicts
 from app.api.authz import (
     MANAGE_ROLES,
     WRITE_ROLES,
@@ -82,6 +83,7 @@ from app.api.authz import (
     is_named_signer,
     require_project_member,
 )
+from app.api.conflicts import ChangedAtHeader, IfMatchHeader
 from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import (
     exception_current,
@@ -845,6 +847,8 @@ def update_itp_item(
     payload: ItpItemUpdate,
     session: SessionDep,
     current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> Any:
     item, itp = get_authorized_itp_item(
         session, item_id, current_user, roles=WRITE_ROLES
@@ -852,12 +856,33 @@ def update_itp_item(
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
-    _ensure_editable(itp)
+    edit = conflicts.offline_edit(if_match, changed_at)
     # Increment 24: a signature being written for this line waits for this
     # change (or this change waits for it), never half-and-half.
     lock_item(session, item_id)
     session.refresh(item)
     state = load_itp_state(session, itp).item(item_id)
+    # Increment 30: a result, release, reading or note recorded offline is
+    # applied only to the version of the line it was made against. A line
+    # that changed, was signed or whose ITP was closed meanwhile keeps both
+    # versions for the project team; nothing is merged.
+    target = conflicts.Target(
+        table="itp_items",
+        row=item,
+        project_id=itp.project_id,
+        label=f"ITP line “{item.requirement[:200]}”",
+        current={"measured_value": item.measured_entry or item.measured_value},
+    )
+
+    def _locked() -> None:
+        _ensure_editable(itp)
+        if edit.offline and state.signatures:
+            raise conflict("This line is signed; its result can no longer change")
+
+    if not conflicts.guarded(
+        session, target, updates, edit, current_user, _locked
+    ) or not conflicts.check(session, target, updates, edit, current_user):
+        return item_public(load_itp_state(session, itp).item(item_id))
     new_status = updates.get("status")
     before = (item.status, item.measured_value, item.measured_entry, item.conditions)
     if "measured_value" in updates:
@@ -910,6 +935,7 @@ def update_itp_item(
         item.result_recorded_by_sub = current_user.sub if recorded else None
         item.result_recorded_at = datetime.now(UTC) if recorded else None
     item.updated_at = datetime.now(UTC)
+    conflicts.stamp(item, current_user)
     session.add(item)
     session.commit()
     session.refresh(item)
@@ -1071,6 +1097,9 @@ def sign_itp_item(
         raise unprocessable("This line does not need that sign-off role")
     if any(s.signoff_role_id == role.id for s in state.signatures):
         raise conflict(f"{role.role_name} has already signed this line")
+    if state.open_conflicts:
+        # Increment 30: a release waits until the disagreement is settled.
+        raise conflict(conflicts.WAITING)
     if state.blocked_by is not None:
         raise conflict(
             f"Waiting for hold point “{state.blocked_by.requirement}” to be "

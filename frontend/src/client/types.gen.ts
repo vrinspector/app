@@ -961,6 +961,10 @@ export type FindingPublic = {
      * Updated At
      */
     updated_at: string;
+    /**
+     * Row Version
+     */
+    row_version?: number;
 };
 
 /**
@@ -1235,6 +1239,10 @@ export type InspectionPublic = {
      * Updated At
      */
     updated_at: string;
+    /**
+     * Row Version
+     */
+    row_version?: number;
 };
 
 /**
@@ -1566,6 +1574,14 @@ export type ItpItemPublic = {
      * Review Digest
      */
     review_digest?: string | null;
+    /**
+     * Row Version
+     */
+    row_version?: number;
+    /**
+     * Open Conflicts
+     */
+    open_conflicts?: number;
 };
 
 /**
@@ -2386,6 +2402,10 @@ export type PinPublic = {
      * Position Confirmed At
      */
     position_confirmed_at?: string | null;
+    /**
+     * Row Version
+     */
+    row_version?: number;
 };
 
 /**
@@ -3518,6 +3538,124 @@ export type SignoffRoleUpdate = {
 };
 
 /**
+ * SyncConflictPublic
+ *
+ * An offline change kept for review (increment 30).
+ */
+export type SyncConflictPublic = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Public Id
+     */
+    public_id: string;
+    /**
+     * Project Id
+     */
+    project_id: number;
+    /**
+     * Table Name
+     */
+    table_name: string;
+    /**
+     * Row Id
+     */
+    row_id: number;
+    /**
+     * Operation
+     */
+    operation: string;
+    /**
+     * Reason
+     */
+    reason: string;
+    /**
+     * Label
+     */
+    label: string | null;
+    /**
+     * Base Version
+     */
+    base_version: number | null;
+    /**
+     * Server Version
+     */
+    server_version: number | null;
+    /**
+     * Server Values
+     */
+    server_values: {
+        [key: string]: unknown;
+    };
+    /**
+     * Server By
+     */
+    server_by: string | null;
+    /**
+     * Server At
+     */
+    server_at: string | null;
+    /**
+     * Offline Values
+     */
+    offline_values: {
+        [key: string]: unknown;
+    };
+    /**
+     * Offline By
+     */
+    offline_by: string | null;
+    /**
+     * Offline At
+     */
+    offline_at: string | null;
+    /**
+     * Received At
+     */
+    received_at: string;
+    /**
+     * Status
+     */
+    status: string;
+    /**
+     * Resolution
+     */
+    resolution: string | null;
+    /**
+     * Resolution Note
+     */
+    resolution_note: string | null;
+    /**
+     * Resolved By
+     */
+    resolved_by: string | null;
+    /**
+     * Resolved At
+     */
+    resolved_at: string | null;
+    /**
+     * Can Use Offline
+     */
+    can_use_offline?: boolean;
+};
+
+/**
+ * SyncConflictResolve
+ */
+export type SyncConflictResolve = {
+    /**
+     * Keep
+     */
+    keep: 'server' | 'offline';
+    /**
+     * Note
+     */
+    note?: string | null;
+};
+
+/**
  * UserPublic
  */
 export type UserPublic = {
@@ -4127,6 +4265,20 @@ export type inspectionsCreateInspectionResponse = inspectionsCreateInspectionRes
 
 export type inspectionsDeleteInspectionData = {
     body?: never;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Inspection Id
@@ -4187,6 +4339,20 @@ export type inspectionsReadInspectionResponse = inspectionsReadInspectionRespons
 
 export type inspectionsUpdateInspectionData = {
     body: InspectionUpdate;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Inspection Id
@@ -4374,6 +4540,20 @@ export type findingsCreateFindingResponse = findingsCreateFindingResponses[keyof
 
 export type findingsDeleteFindingData = {
     body?: never;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Finding Id
@@ -4434,6 +4614,20 @@ export type findingsReadFindingResponse = findingsReadFindingResponses[keyof fin
 
 export type findingsUpdateFindingData = {
     body: FindingUpdate;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Finding Id
@@ -4464,6 +4658,20 @@ export type findingsUpdateFindingResponse = findingsUpdateFindingResponses[keyof
 
 export type findingsSetFindingStatusData = {
     body: FindingStatusUpdate;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Finding Id
@@ -4494,6 +4702,20 @@ export type findingsSetFindingStatusResponse = findingsSetFindingStatusResponses
 
 export type findingsResolveFindingData = {
     body: FindingResolve;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Finding Id
@@ -5139,6 +5361,20 @@ export type drawingsCreatePinResponse = drawingsCreatePinResponses[keyof drawing
 
 export type drawingsDeletePinData = {
     body?: never;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Pin Id
@@ -5199,6 +5435,20 @@ export type drawingsReadPinResponse = drawingsReadPinResponses[keyof drawingsRea
 
 export type drawingsUpdatePinData = {
     body: PinUpdate;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Pin Id
@@ -5872,6 +6122,20 @@ export type itpsUpdateProjectItpResponse = itpsUpdateProjectItpResponses[keyof i
 
 export type itpsUpdateItpItemData = {
     body: ItpItemUpdate;
+    headers?: {
+        /**
+         * If-Match
+         *
+         * The row_version this change was made against (sent by the app's offline queue). If the record has changed since, nothing is applied: both versions are kept for review and the answer is 409 with X-Sync-Conflict. Leave out to change the record as it is now.
+         */
+        'If-Match'?: string | null;
+        /**
+         * X-Changed-At
+         *
+         * When the change was made on the device (ISO 8601).
+         */
+        'X-Changed-At'?: string | null;
+    };
     path: {
         /**
          * Item Id
@@ -7093,3 +7357,100 @@ export type generatorReadDraftResponses = {
 };
 
 export type generatorReadDraftResponse = generatorReadDraftResponses[keyof generatorReadDraftResponses];
+
+export type conflictsListSyncConflictsData = {
+    body?: never;
+    path: {
+        /**
+         * Project Id
+         */
+        project_id: number;
+    };
+    query?: {
+        /**
+         * State
+         */
+        state?: 'open' | 'resolved' | 'all';
+    };
+    url: '/api/v1/projects/{project_id}/sync-conflicts';
+};
+
+export type conflictsListSyncConflictsErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type conflictsListSyncConflictsError = conflictsListSyncConflictsErrors[keyof conflictsListSyncConflictsErrors];
+
+export type conflictsListSyncConflictsResponses = {
+    /**
+     * Response Conflicts-List Sync Conflicts
+     *
+     * Successful Response
+     */
+    200: Array<SyncConflictPublic>;
+};
+
+export type conflictsListSyncConflictsResponse = conflictsListSyncConflictsResponses[keyof conflictsListSyncConflictsResponses];
+
+export type conflictsReadSyncConflictData = {
+    body?: never;
+    path: {
+        /**
+         * Conflict Id
+         */
+        conflict_id: number;
+    };
+    query?: never;
+    url: '/api/v1/sync-conflicts/{conflict_id}';
+};
+
+export type conflictsReadSyncConflictErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type conflictsReadSyncConflictError = conflictsReadSyncConflictErrors[keyof conflictsReadSyncConflictErrors];
+
+export type conflictsReadSyncConflictResponses = {
+    /**
+     * Successful Response
+     */
+    200: SyncConflictPublic;
+};
+
+export type conflictsReadSyncConflictResponse = conflictsReadSyncConflictResponses[keyof conflictsReadSyncConflictResponses];
+
+export type conflictsResolveSyncConflictData = {
+    body: SyncConflictResolve;
+    path: {
+        /**
+         * Conflict Id
+         */
+        conflict_id: number;
+    };
+    query?: never;
+    url: '/api/v1/sync-conflicts/{conflict_id}/resolve';
+};
+
+export type conflictsResolveSyncConflictErrors = {
+    /**
+     * Validation Error
+     */
+    422: HTTPValidationError;
+};
+
+export type conflictsResolveSyncConflictError = conflictsResolveSyncConflictErrors[keyof conflictsResolveSyncConflictErrors];
+
+export type conflictsResolveSyncConflictResponses = {
+    /**
+     * Successful Response
+     */
+    200: SyncConflictPublic;
+};
+
+export type conflictsResolveSyncConflictResponse = conflictsResolveSyncConflictResponses[keyof conflictsResolveSyncConflictResponses];

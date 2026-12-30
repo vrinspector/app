@@ -32,6 +32,11 @@ export interface SyncSnapshot {
   refused: number
   /** Changes that replaced a newer server version (last write wins). */
   overwritten: number
+  /**
+   * Increment 30: changes the server kept for review instead of applying,
+   * because the record changed since this device's copy was taken.
+   */
+  held: number
   /** The last upload or download error, in plain words. */
   error: string | null
 }
@@ -48,6 +53,7 @@ export const IDLE_SNAPSHOT: SyncSnapshot = {
   pendingKeys: new Set(),
   refused: 0,
   overwritten: 0,
+  held: 0,
   error: null,
 }
 

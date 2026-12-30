@@ -15,6 +15,8 @@ import { type AuditRow, toAuditEntry } from "@/lib/sync/audit"
 import { isOfflineSyncEnabled, powerSyncUrl } from "@/lib/sync/config"
 import { SyncContext, type SyncContextValue } from "@/lib/sync/context"
 import { setOfflineReader } from "@/lib/sync/offlineRead"
+import { claimCopyOnce } from "@/lib/sync/owner"
+import { clearEveryOfflineCopy } from "@/lib/sync/signout"
 import {
   describeSyncError,
   IDLE_SNAPSHOT,
@@ -58,6 +60,7 @@ interface QueueState {
   pendingKeys: ReadonlySet<string>
   refused: number
   overwritten: number
+  held: number
 }
 
 const EMPTY_QUEUE: QueueState = {
@@ -65,6 +68,7 @@ const EMPTY_QUEUE: QueueState = {
   pendingKeys: new Set(),
   refused: 0,
   overwritten: 0,
+  held: 0,
 }
 
 type StatusFields = Pick<
@@ -89,7 +93,7 @@ async function readQueue(db: CommonPowerSyncDatabase): Promise<QueueState> {
   const crud = await db.getAll<{ data: string }>("SELECT data FROM ps_crud")
   const counts = await db.getAll<{ outcome: string; n: number }>(
     "SELECT outcome, COUNT(*) AS n FROM sync_audit " +
-      "WHERE outcome IN ('refused', 'overwrote') GROUP BY outcome",
+      "WHERE outcome IN ('refused', 'overwrote', 'held') GROUP BY outcome",
   )
   const count = (outcome: string) =>
     Number(counts.find((row) => row.outcome === outcome)?.n ?? 0)
@@ -98,6 +102,7 @@ async function readQueue(db: CommonPowerSyncDatabase): Promise<QueueState> {
     pendingKeys: pendingKeysFromCrud(crud),
     refused: count("refused"),
     overwritten: count("overwrote"),
+    held: count("held"),
   }
 }
 
@@ -110,7 +115,8 @@ const WATCHED_TABLES = [
 ]
 
 export function SyncProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated, getAccessTokenSilently } = useAuth0()
+  const { isAuthenticated, getAccessTokenSilently, user } = useAuth0()
+  const ownerSub = user?.sub ?? ""
   const queryClient = useQueryClient()
   const online = useOnline()
   const enabled =
@@ -133,7 +139,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     // below (and PowerSync's SQLite) entirely.
     if (!import.meta.env.VITE_POWERSYNC_URL) return
     const endpoint = powerSyncUrl()
-    if (!isAuthenticated || !endpoint || !isOfflineSyncEnabled()) return
+    if (!isAuthenticated || !ownerSub) return
+    if (!endpoint || !isOfflineSyncEnabled()) return
     let cancelled = false
     const getToken = async () => {
       try {
@@ -142,7 +149,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         return undefined
       }
     }
-    import("@/lib/sync/database")
+    // Increment 30: a copy left by someone else is cleared before it opens.
+    claimCopyOnce(ownerSub, clearEveryOfflineCopy)
+      .then((claimed) => {
+        if (!claimed) throw new Error("The last person's copy is still here")
+        return import("@/lib/sync/database")
+      })
       .then(async ({ startOfflineSync }) => {
         if (cancelled) return
         const opened = await startOfflineSync({
@@ -159,7 +171,13 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [isAuthenticated, getAccessTokenSilently])
+  }, [isAuthenticated, getAccessTokenSilently, ownerSub])
+
+  // Builds without offline sync still keep photos and drawings: claim those.
+  useEffect(() => {
+    if (!isAuthenticated || !ownerSub) return
+    void claimCopyOnce(ownerSub, clearEveryOfflineCopy)
+  }, [isAuthenticated, ownerSub])
 
   // Increment 21: the field screens read this copy when the API cannot be
   // reached. If the copy opens while there is no signal (an app opened from
