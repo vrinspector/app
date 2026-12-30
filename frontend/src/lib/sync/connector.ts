@@ -17,6 +17,7 @@ import { parseWriteMetadata } from "./localWrites"
 import {
   type ApiRequest,
   type AuditRecord,
+  OPERATION_HEADER,
   type QueuedChange,
   type Transport,
   type UploadStore,
@@ -40,9 +41,12 @@ export function sqlUploadStore(db: SqlRunner): UploadStore {
     },
     async remember(table, localId, serverId) {
       await db.execute(
+        // Once per id: two sync runs at once both get the same answer back
+        // (increment 29), and the first one noted is kept.
         "INSERT INTO local_id_map (id, table_name, local_id, server_id, created_at) " +
-          "VALUES (uuid(), ?, ?, ?, ?)",
-        [table, localId, serverId, new Date().toISOString()],
+          "SELECT uuid(), ?, ?, ?, ? WHERE NOT EXISTS (" +
+          "SELECT 1 FROM local_id_map WHERE table_name = ? AND local_id = ?)",
+        [table, localId, serverId, new Date().toISOString(), table, localId],
       )
     },
     async reject(change, status, detail) {
@@ -107,6 +111,7 @@ export function fetchTransport(
     const headers: Record<string, string> = { Accept: "application/json" }
     if (token) headers.Authorization = `Bearer ${token}`
     if (request.body !== undefined) headers["Content-Type"] = "application/json"
+    if (request.operationId) headers[OPERATION_HEADER] = request.operationId
     const response = await fetchImpl(`${base}${request.path}`, {
       method: request.method,
       headers,

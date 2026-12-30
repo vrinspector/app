@@ -58,6 +58,11 @@ Increment 23 (verified evidence, ``app/core/evidence.py``):
 * ``POST /photos/{id}/verify`` checks a photo registered before this rule.
 * The stored files are deleted only after the database has committed.
 
+Increment 29 (``app/api/operations.py``): ``POST /photos`` takes an optional
+``Idempotency-Key``. A retry with the same key, the same details and the same
+picture (it may name a fresh upload) returns the first photo; a different
+picture or different details under the same key are refused with 409.
+
 Hardening carried over from the drawings router: the presigned key is bound
 to the inspection (``photos/inspections/{inspection_id}/{uuid}{ext}``) and a
 registration whose ``s3_key`` is outside that prefix is refused with 404.
@@ -69,10 +74,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
+from app.api import operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
@@ -83,6 +89,7 @@ from app.api.authz import (
 )
 from app.api.deps import CurrentUser, SessionDep
 from app.api.itp_state import evidence_met, load_itp_state
+from app.api.operations import OperationIdHeader
 from app.api.records import ensure_inspection_open
 from app.api.routes.ai import claim_suggestion, mark_confirmed, tags_differ
 from app.core.auth import AuthUser
@@ -231,9 +238,23 @@ def presign_photo_upload(
 
 @router.post("", response_model=PhotoPublic, status_code=status.HTTP_201_CREATED)
 def register_photo(
-    payload: PhotoCreate, session: SessionDep, current_user: CurrentUser
+    payload: PhotoCreate,
+    session: SessionDep,
+    current_user: CurrentUser,
+    response: Response,
+    idempotency_key: OperationIdHeader = None,
 ) -> Any:
     _one_parent(payload.inspection_id, payload.itp_item_id)
+    # Increment 29: a retry presigns again, so its upload key differs; the
+    # picture itself is compared instead (``_replay``).
+    op = operations.begin(
+        current_user,
+        idempotency_key,
+        "photo",
+        payload.model_dump(mode="json", exclude={"s3_key"}),
+    )
+    if op is not None and (first := op.previous(session)) is not None:
+        return _replay(session, first, payload, current_user, response)
     inspection: Inspection | None = None
     if payload.itp_item_id is not None:
         _authorized_line(session, payload.itp_item_id, current_user, write=True)
@@ -288,6 +309,8 @@ def register_photo(
         if not exc.missing:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         # Gone because a parallel try of this same request has just filed it?
+        if op is not None and (first := op.previous(session)) is not None:
+            return _replay(session, first, payload, current_user, response)
         known = _already_registered(session, payload, current_user)
         if known is None:
             raise _conflict(str(exc)) from exc
@@ -307,11 +330,16 @@ def register_photo(
     mark_verified(photo, image, key=key, upload=payload.s3_key)
     session.add(photo)
     try:
+        if op is not None:
+            session.flush()
+            op.record(session, _id(photo))
         session.commit()
     except IntegrityError:
-        # The same upload or picture was registered at the same moment.
+        # The same upload, picture or operation was registered at the same moment.
         session.rollback()
         storage.delete_object(key)
+        if op is not None and (first := op.previous(session)) is not None:
+            return _replay(session, first, payload, current_user, response)
         known = _already_registered(session, payload, current_user, image.sha256)
         if known is None:
             raise
@@ -323,6 +351,56 @@ def register_photo(
     session.refresh(photo)
     # The final copy is on record; the upload itself is no longer needed.
     storage.delete_object(payload.s3_key)
+    return _public(photo)
+
+
+def _id(photo: Photo) -> int:
+    assert photo.id is not None
+    return photo.id
+
+
+def _replay(
+    session: Session,
+    photo_id: int,
+    payload: PhotoCreate,
+    user: AuthUser,
+    response: Response,
+) -> PhotoPublic:
+    """The photo an earlier try of this operation registered (increment 29).
+
+    After a lost reply the device presigns and uploads the picture again, so
+    this try names a new upload. It must hold the same picture (SHA-256) as
+    the photo on record, else 409 and nothing changes; when it does, the
+    repeat upload is deleted and the first photo is the answer.
+    """
+    if session.get(Photo, photo_id) is None:
+        raise operations.result_gone()
+    photo = get_authorized_photo(session, photo_id, user)
+    repeat = payload.s3_key
+    if repeat not in (photo.upload_key, photo.s3_key):
+        prefix = (
+            storage.itp_photo_prefix(photo.itp_item_id)
+            if photo.itp_item_id is not None
+            else storage.photo_prefix(photo.inspection_id or 0)
+        )
+        if repeat.startswith(prefix):
+            try:
+                image = read_upload(repeat)
+            except EvidenceError as exc:
+                if not exc.missing:
+                    raise _conflict(operations.DIFFERENT_CONTENT) from exc
+                image = None  # nothing left to compare: the details matched
+            except StorageUnavailable as exc:
+                raise _storage_unavailable() from exc
+            if image is not None:
+                if photo.sha256 is not None and image.sha256 != photo.sha256:
+                    raise _conflict(operations.DIFFERENT_CONTENT)
+                in_use = session.exec(
+                    select(Photo.id).where(Photo.upload_key == repeat)
+                ).first()
+                if in_use is None:
+                    storage.delete_object(repeat)
+    operations.mark_replayed(response)
     return _public(photo)
 
 

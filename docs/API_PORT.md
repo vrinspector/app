@@ -501,6 +501,34 @@ hold point, never whoever recorded its result:
 | Review snapshot | Adds the entry, unit, reader, the two options and the exception, so a change to any of them stops a signature |
 | Pack | Prints the entry with its unit, the limit, who took the reading and the exception (who, when, why) |
 
+## Offline retries never duplicate (increment 29)
+
+The four creates a phone makes offline take an optional **operation id** in
+the `Idempotency-Key` header (8 to 100 letters, digits, `.`, `_`, `:` or `-`;
+422 otherwise). Request and response bodies are unchanged; without the header
+the routes behave exactly as before.
+
+| Route | Operation id the app sends | On a retry with the same id |
+|---|---|---|
+| `POST /inspections` | the inspection's offline id (`local-…`) | 201, the first inspection as it is now |
+| `POST /findings` | the finding's offline id | 201, the first finding as it is now |
+| `POST /drawings/{id}/pins` | the pin's offline id | 201, the first pin as it is now |
+| `POST /photos` | the queued photo's id (`queued-photo-…`) | 201, the first photo, if the new upload holds the same picture (SHA-256) or is gone; the repeat upload is deleted |
+
+- The id is kept with what it created in the same transaction
+  (`client_operations`), **per account**: another person's id never matches.
+- A replay carries the response header `Idempotent-Replayed: true`.
+- **Different content under the same id → 409**, nothing changes: other body
+  fields (for photos everything but `s3_key`), another drawing, another kind
+  of record, or another picture.
+- **Two tries at once:** one commits; the other rolls back (a photo's final
+  copy is deleted with it) and answers with the winner's record.
+- A replay is answered only to someone who may still read the record (404
+  otherwise), and is not refused because the inspection was signed off since:
+  it creates nothing. 409 "already applied, but what it created has since been
+  deleted" when the record is gone.
+- Edits and deletes carry no operation id (increment 30 deals with them).
+
 ## Authorization (carried over from the July 2026 hardening)
 
 * Every object is reached through its project; non-members get **404** with

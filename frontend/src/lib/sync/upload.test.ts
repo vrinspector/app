@@ -73,6 +73,7 @@ describe("planRequests", () => {
         path: "/findings",
         body: { inspection_id: 7, title: "Missing bolt", priority: "high" },
         creates: { table: "findings", localId: "local-f1" },
+        operationId: "local-f1",
       },
     ])
   })
@@ -150,6 +151,7 @@ describe("planRequests", () => {
           status: "punch_item",
         },
         creates: { table: "inspection_pins", localId: "local-p1" },
+        operationId: "local-p1",
       },
     ])
   })
@@ -423,5 +425,193 @@ describe("uploadChange", () => {
       ),
     ).rejects.toBeInstanceOf(RetryUpload)
     expect(ids.size).toBe(0)
+  })
+})
+
+/**
+ * A server that keeps each create's operation id, as the API does from
+ * increment 29: the same id and content give the first record back.
+ */
+function idempotentServer() {
+  const records: { path: string; body: Record<string, unknown>; id: number }[] =
+    []
+  const operations = new Map<string, { content: string; id: number }>()
+  let dropReplies = 0
+  const sent: ApiRequest[] = []
+  const transport = vi.fn(async (request: ApiRequest) => {
+    sent.push(request)
+    // Let a parallel request reach the server before this one is answered.
+    await Promise.resolve()
+    let response: ApiResponse
+    if (request.method !== "POST") {
+      response = { status: 200 }
+    } else {
+      const content = JSON.stringify([request.path, request.body])
+      const known = request.operationId
+        ? operations.get(request.operationId)
+        : undefined
+      if (known && known.content !== content) {
+        response = { status: 409, body: { detail: "different content" } }
+      } else if (known) {
+        response = { status: 201, body: { id: known.id } }
+      } else {
+        const id = 100 + records.length
+        records.push({ path: request.path, body: request.body ?? {}, id })
+        if (request.operationId) {
+          operations.set(request.operationId, { content, id })
+        }
+        response = { status: 201, body: { id } }
+      }
+    }
+    if (dropReplies > 0) {
+      dropReplies -= 1
+      throw new TypeError("Failed to fetch")
+    }
+    return response
+  })
+  return {
+    records,
+    sent,
+    transport,
+    loseNextReplies(count: number) {
+      dropReplies = count
+    },
+  }
+}
+
+const NEW_INSPECTION: QueuedChange = {
+  table: "inspections",
+  op: "PUT",
+  id: "local-i1",
+  opData: { project_id: "3", title: "Level 3 pour", status: "open" },
+}
+const NEW_FINDING: QueuedChange = {
+  table: "findings",
+  op: "PUT",
+  id: "local-f1",
+  opData: { inspection_id: "local-i1", title: "Honeycombing" },
+}
+const NEW_PIN: QueuedChange = {
+  table: "inspection_pins",
+  op: "PUT",
+  id: "local-p1",
+  opData: { drawing_id: "9", finding_id: "local-f1", x_pct: 10, y_pct: 20 },
+}
+
+describe("offline retries never duplicate (increment 29)", () => {
+  it("sends the local id as the operation id on every try", async () => {
+    const { store } = memoryStore()
+    const server = idempotentServer()
+    server.loseNextReplies(1)
+    await expect(
+      uploadChange(NEW_INSPECTION, server.transport, store),
+    ).rejects.toBeInstanceOf(RetryUpload)
+    expect(await uploadChange(NEW_INSPECTION, server.transport, store)).toBe(
+      "done",
+    )
+    expect(server.sent.map((r) => r.operationId)).toEqual([
+      "local-i1",
+      "local-i1",
+    ])
+    expect(server.records).toHaveLength(1)
+  })
+
+  it("a lost reply leaves one record with its children attached once", async () => {
+    const { store, ids } = memoryStore()
+    const server = idempotentServer()
+    for (const change of [NEW_INSPECTION, NEW_FINDING, NEW_PIN]) {
+      server.loseNextReplies(1)
+      await expect(
+        uploadChange(change, server.transport, store),
+      ).rejects.toBeInstanceOf(RetryUpload)
+      expect(await uploadChange(change, server.transport, store)).toBe("done")
+    }
+    expect(server.records.map((r) => [r.path, r.id])).toEqual([
+      ["/inspections", 100],
+      ["/findings", 101],
+      ["/drawings/9/pins", 102],
+    ])
+    expect(server.records[1].body.inspection_id).toBe(100)
+    expect(server.records[2].body.finding_id).toBe(101)
+    expect(Object.fromEntries(ids)).toEqual({
+      "inspections:local-i1": "100",
+      "findings:local-f1": "101",
+      "inspection_pins:local-p1": "102",
+    })
+  })
+
+  it("a retry after an app restart gets the first record back", async () => {
+    const server = idempotentServer()
+    server.loseNextReplies(1)
+    const before = memoryStore()
+    await expect(
+      uploadChange(NEW_INSPECTION, server.transport, before.store),
+    ).rejects.toBeInstanceOf(RetryUpload)
+    // The app is closed and opened again: the queued change is still there,
+    // nothing in memory is.
+    const after = memoryStore()
+    expect(
+      await uploadChange(NEW_INSPECTION, server.transport, after.store),
+    ).toBe("done")
+    expect(server.records).toHaveLength(1)
+    expect(after.ids.get("inspections:local-i1")).toBe("100")
+  })
+
+  it("a failed local save of the answer is retried without a second record", async () => {
+    const { store, ids } = memoryStore()
+    const server = idempotentServer()
+    const remember = store.remember
+    let failures = 1
+    store.remember = async (...args) => {
+      if (failures > 0) {
+        failures -= 1
+        throw new Error("database is locked")
+      }
+      return remember(...args)
+    }
+    await expect(
+      uploadChange(NEW_INSPECTION, server.transport, store),
+    ).rejects.toThrow("database is locked")
+    expect(ids.size).toBe(0)
+    expect(await uploadChange(NEW_INSPECTION, server.transport, store)).toBe(
+      "done",
+    )
+    expect(await uploadChange(NEW_FINDING, server.transport, store)).toBe(
+      "done",
+    )
+    expect(server.records).toHaveLength(2)
+    expect(server.records[1].body.inspection_id).toBe(100)
+  })
+
+  it("two sync runs at once leave one record", async () => {
+    const { store, ids } = memoryStore()
+    const server = idempotentServer()
+    const results = await Promise.all([
+      uploadChange(NEW_INSPECTION, server.transport, store),
+      uploadChange(NEW_INSPECTION, server.transport, store),
+    ])
+    expect(results).toEqual(["done", "done"])
+    expect(server.sent).toHaveLength(2)
+    expect(server.records).toHaveLength(1)
+    expect(ids.get("inspections:local-i1")).toBe("100")
+  })
+
+  it("edits and deletes carry no operation id", async () => {
+    const { store } = memoryStore()
+    const server = idempotentServer()
+    await uploadChange(
+      { table: "findings", op: "PATCH", id: "5", opData: { title: "x" } },
+      server.transport,
+      store,
+    )
+    await uploadChange(
+      { table: "findings", op: "DELETE", id: "5" },
+      server.transport,
+      store,
+    )
+    expect(server.sent.map((r) => r.operationId)).toEqual([
+      undefined,
+      undefined,
+    ])
   })
 })

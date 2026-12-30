@@ -25,6 +25,13 @@
  * names the local id — the row itself or a child's foreign key, e.g. a finding
  * logged under an inspection created offline — is sent with the server id.
  *
+ * Retries never duplicate (increment 29): the local id, made on the device
+ * before the first try and kept in the queue, is also the create's operation
+ * id (`Idempotency-Key`). The server keeps it with what it created, so a try
+ * whose reply was lost, a retry after the app was closed, two sync runs at
+ * once, or a retry after this device failed to note the answer all get the
+ * same record back; nothing is created twice and its children attach once.
+ *
  * Outcomes per change (increment 19 records each one in the sync history,
  * `sync_audit`, through `UploadStore.record`):
  *  - 2xx (or 404 on a delete: already gone) → done ("applied").
@@ -42,6 +49,9 @@
  */
 
 export const LOCAL_ID_PREFIX = "local-"
+
+/** Header the API reads a create's operation id from (increment 29). */
+export const OPERATION_HEADER = "Idempotency-Key"
 
 export type UpdateKind = "PUT" | "PATCH" | "DELETE"
 
@@ -64,6 +74,11 @@ export interface ApiRequest {
   body?: Record<string, unknown>
   /** POST that creates the row: remember the server id it returns. */
   creates?: { table: string; localId: string }
+  /**
+   * Sent as `Idempotency-Key` (increment 29): the same on every try of one
+   * create, so the server returns the first result instead of a second row.
+   */
+  operationId?: string
 }
 
 export interface ApiResponse {
@@ -314,6 +329,7 @@ export async function planRequests(
         path: rules.create.path(pathRow),
         body: fields,
         creates: { table: change.table, localId: change.id },
+        operationId: change.id,
       },
     ]
   }

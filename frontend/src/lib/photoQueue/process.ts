@@ -9,7 +9,10 @@
  * has gone through, the photo waits.
  *
  * Outcomes:
- *  - uploaded — registered on the server; the device copy can go.
+ *  - uploaded — registered on the server; the device copy can go. Every try
+ *               sends the photo's queue id as its operation id (increment
+ *               29), so a retry after a lost reply, a restart or a failed
+ *               local save is answered with the photo already on file.
  *  - wait     — no signal, the server was busy, the sign-in needs refreshing,
  *               or the parent has not uploaded yet: keep it and try later.
  *  - failed   — the server (or the parent's upload) refused it: keep it on
@@ -48,7 +51,12 @@ export type ParentState =
 export interface PhotoUploadDeps {
   presign(body: PresignBody): Promise<{ upload_url: string; s3_key: string }>
   put(url: string, file: File, contentType: string): Promise<void>
-  register(body: RegisterBody): Promise<{ id: number }>
+  /**
+   * Register the upload. `operationId` (sent as `Idempotency-Key`, increment
+   * 29) is the queued photo's own id: the same on every try, so a retry whose
+   * reply was lost gets the first photo back instead of filing it twice.
+   */
+  register(body: RegisterBody, operationId: string): Promise<{ id: number }>
   /** Look up a parent created offline (no offline sync → always waiting). */
   resolveLocal(
     table: "findings" | "inspections",
@@ -195,13 +203,16 @@ export async function uploadQueuedPhoto(
       presign = await deps.presign({ ...target.presign, ...body })
       await deps.put(presign.upload_url, photo.file, photo.contentType)
     }
-    const saved = await deps.register({
-      ...target.register,
-      ...body,
-      s3_key: presign.s3_key,
-      uploaded_by: photo.uploadedBy,
-      captured_at: photo.capturedAt,
-    })
+    const saved = await deps.register(
+      {
+        ...target.register,
+        ...body,
+        s3_key: presign.s3_key,
+        uploaded_by: photo.uploadedBy,
+        captured_at: photo.capturedAt,
+      },
+      photo.id,
+    )
     return { kind: "uploaded", photoId: saved.id }
   } catch (error) {
     return classify(deps, error)

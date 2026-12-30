@@ -505,3 +505,23 @@ round-trip text (`repr`), exact for limits of up to 15 significant digits.
 
 Upgrade is additive and idempotent; no row changes. Downgrade refuses while
 any line holds a reading entry, an exception or one of the two options.
+
+## Offline operations (increment 29, migration `c9f4e7a2b318`)
+
+`client_operations` — one row per create sent with an operation id
+(`Idempotency-Key`), written in the same transaction as the record it made, so
+a retry gets that record back instead of a second one. Rows are only ever
+added; none is deleted automatically.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id`, `public_id` | integer PK, uuid | As every table |
+| `user_sub` | varchar(255) NOT NULL | Auth0 `sub` of the caller; ids are per account |
+| `operation_id` | varchar(100) NOT NULL | Made on the device before the first try. Unique with `user_sub` (`uq_client_operations_user_operation`) |
+| `kind` | varchar(20) NOT NULL | `inspection`, `finding`, `pin` or `photo` (checked) |
+| `request_digest` | char(64) NOT NULL | SHA-256 of what was asked (for photos, everything but the upload key); a different one under the same id is refused |
+| `result_id` | integer NOT NULL | The record made, in the table of `kind`. No foreign key: deleting the record keeps this row |
+| `created_at` | timestamptz NOT NULL | |
+
+Upgrade is additive and idempotent; no row changes. Downgrade refuses while
+any operation is on record.

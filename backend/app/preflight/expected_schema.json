@@ -15,7 +15,7 @@
    "signoff_roles"
   ]
  },
- "revision": "b6e1d4f9a207",
+ "revision": "c9f4e7a2b318",
  "tables": {
   "ai_suggestions": {
    "checks": [
@@ -234,6 +234,69 @@
    "foreign_keys": [],
    "indexes": [
     "CREATE UNIQUE INDEX ON alembic_version USING btree (version_num)"
+   ],
+   "triggers": []
+  },
+  "client_operations": {
+   "checks": [
+    "CHECK (((kind)::text = ANY ((ARRAY['inspection'::character varying, 'finding'::character varying, 'pin'::character varying, 'photo'::character varying])::text[])))",
+    "CHECK ((char_length((request_digest)::text) = 64))"
+   ],
+   "columns": {
+    "created_at": {
+     "default": "now()",
+     "nullable": false,
+     "sequence": false,
+     "type": "timestamp with time zone"
+    },
+    "id": {
+     "default": "nextval(<sequence>)",
+     "nullable": false,
+     "sequence": true,
+     "type": "integer"
+    },
+    "kind": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(20)"
+    },
+    "operation_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(100)"
+    },
+    "public_id": {
+     "default": "gen_random_uuid()",
+     "nullable": false,
+     "sequence": false,
+     "type": "uuid"
+    },
+    "request_digest": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(64)"
+    },
+    "result_id": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "integer"
+    },
+    "user_sub": {
+     "default": null,
+     "nullable": false,
+     "sequence": false,
+     "type": "character varying(255)"
+    }
+   },
+   "foreign_keys": [],
+   "indexes": [
+    "CREATE UNIQUE INDEX ON client_operations USING btree (id)",
+    "CREATE UNIQUE INDEX ON client_operations USING btree (public_id)",
+    "CREATE UNIQUE INDEX ON client_operations USING btree (user_sub, operation_id)"
    ],
    "triggers": []
   },

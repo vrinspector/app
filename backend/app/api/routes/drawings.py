@@ -50,17 +50,22 @@ to the project prefix ``drawings/projects/{project_id}/`` and a registration
 whose key lies outside it is refused as "Drawing not found"; attribution
 (``uploaded_by`` / ``created_by``) is the verified Auth0 identity, never the
 value the client sends. Files never touch the API server (Hard Rule 8).
+
+Increment 29 (``app/api/operations.py``): ``POST /drawings/{id}/pins`` takes
+an optional ``Idempotency-Key``; a retry with the same key and content returns
+the first pin instead of placing a second one.
 """
 
 import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import func
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 
+from app.api import operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
@@ -72,11 +77,13 @@ from app.api.authz import (
     not_found,
 )
 from app.api.deps import CurrentUser, SessionDep
+from app.api.operations import OperationIdHeader
 from app.api.records import (
     drawing_records,
     ensure_pin_changeable,
     refuse_deletion,
 )
+from app.core.auth import AuthUser
 from app.core.drawing_revisions import next_revision_label, normalize_revision_label
 from app.core.storage import DRAWING_EXTENSIONS, storage
 from app.models import (
@@ -499,7 +506,17 @@ def create_pin(
     payload: PinCreate,
     session: SessionDep,
     current_user: CurrentUser,
+    response: Response,
+    idempotency_key: OperationIdHeader = None,
 ) -> Any:
+    op = operations.begin(
+        current_user,
+        idempotency_key,
+        "pin",
+        {"drawing_id": drawing_id, **payload.model_dump(mode="json")},
+    )
+    if op is not None and (first := op.previous(session)) is not None:
+        return _replay_pin(session, first, current_user, response)
     drawing = get_authorized_drawing(
         session, drawing_id, current_user, roles=WRITE_ROLES
     )
@@ -516,8 +533,20 @@ def create_pin(
         update={"drawing_id": drawing_id, "created_by": current_email(current_user)},
     )
     session.add(pin)
-    session.commit()
+    if (first := operations.save(session, op, pin)) is not None:
+        return _replay_pin(session, first, current_user, response)
     session.refresh(pin)
+    return pin_public(session, pin)
+
+
+def _replay_pin(
+    session: Session, pin_id: int, user: AuthUser, response: Response
+) -> PinPublic:
+    """The pin an earlier try of this create made (increment 29)."""
+    if session.get(InspectionPin, pin_id) is None:
+        raise operations.result_gone()
+    operations.mark_replayed(response)
+    pin, _ = get_authorized_pin(session, pin_id, user)
     return pin_public(session, pin)
 
 

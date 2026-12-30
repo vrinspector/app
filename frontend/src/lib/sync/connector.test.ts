@@ -105,8 +105,8 @@ describe("sqlUploadStore", () => {
     )
     await store.remember("findings", "local-1", "77")
     expect(execute).toHaveBeenLastCalledWith(
-      expect.stringContaining("INSERT INTO local_id_map"),
-      ["findings", "local-1", "77", expect.any(String)],
+      expect.stringContaining("WHERE NOT EXISTS"),
+      ["findings", "local-1", "77", expect.any(String), "findings", "local-1"],
     )
     await store.reject(
       { table: "findings", op: "PATCH", id: "3", opData: { title: "" } },
@@ -166,6 +166,25 @@ describe("fetchTransport", () => {
         body: '{"title":"x"}',
       },
     )
+  })
+
+  it("sends a create's operation id as Idempotency-Key (increment 29)", async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(JSON.stringify({ id: 5 }), { status: 201 }),
+    )
+    const transport = fetchTransport(
+      "",
+      async () => "tok",
+      fetchImpl as unknown as typeof fetch,
+    )
+    await transport({
+      method: "POST",
+      path: "/inspections",
+      body: { title: "x" },
+      operationId: "local-abc",
+    })
+    const init = (fetchImpl.mock.calls[0] as unknown[])[1] as RequestInit
+    expect(init.headers).toMatchObject({ "Idempotency-Key": "local-abc" })
   })
 
   it("keeps a non-JSON error as its detail and sends no body on delete", async () => {

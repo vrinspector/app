@@ -263,6 +263,35 @@ describe("uploadQueuedPhoto", () => {
     expect(registered[0].s3_key).toBe("key-2")
   })
 
+  it("sends the same operation id on every try of one photo (increment 29)", async () => {
+    const queue = newQueue()
+    await add(queue, { kind: "inspection", inspectionId: "7" })
+    await add(queue, { kind: "inspection", inspectionId: "7" })
+    const operationIds: string[] = []
+    let lost = 1
+    const filed = new Map<string, number>()
+    const { deps } = makeDeps({
+      // The server files the first try, but its reply never arrives.
+      register: vi.fn(async (_body: RegisterBody, operationId: string) => {
+        operationIds.push(operationId)
+        const id = filed.get(operationId) ?? 600 + filed.size
+        filed.set(operationId, id)
+        if (lost > 0) {
+          lost -= 1
+          throw new HttpError("Could not reach the server", undefined)
+        }
+        return { id }
+      }),
+    })
+    const [first, second] = queue.getSnapshot().items
+    expect((await queue.drain(deps)).waiting).toBe(2)
+    expect((await queue.drain(deps)).uploaded).toHaveLength(2)
+    // The first photo's id twice (lost reply, then its retry), then the second.
+    expect(operationIds).toEqual([first.id, first.id, second.id])
+    expect(filed.size).toBe(2)
+    expect(queue.getSnapshot().items).toHaveLength(0)
+  })
+
   it("never throws, whatever goes wrong", async () => {
     const { deps } = makeDeps({
       presign: vi.fn(async () => {

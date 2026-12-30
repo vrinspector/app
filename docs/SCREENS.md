@@ -1793,3 +1793,34 @@ Every setting and every refusal is listed in `deployment.md`.
 154. **The proxy's access log drops request paths entirely** (it cannot
      redact part of one); the API's own access log keeps them with the token
      replaced by `[redacted]`.
+
+## Offline retries never duplicate (increment 29)
+
+No screen changes. Before, a phone that lost the server's reply, was closed
+mid-sync or ran two syncs at once could send a saved-offline inspection,
+finding, pin or photo twice and get two copies. Now every one of them carries
+its own id from the moment it is saved on the phone, and the server answers a
+repeat with the record it already made:
+
+- one inspection, one finding, one pin and one photo, however many tries;
+- a finding saved under an inspection made offline lands under that one
+  inspection, and its photo and pin are attached once;
+- the same id with different content is refused and shows in the sync
+  history as refused, with the reason, like any other refusal.
+
+### Decisions for the owner (increment 29)
+
+155. **Operation ids are kept for good** (one small row per offline create),
+     like the rest of the record; nothing deletes them automatically. A
+     clean-up rule can be added once the retention question under decision C
+     is settled.
+156. **A repeat is answered with the record as it is now**, even after the
+     inspection was signed off: the repeat creates nothing, so the sign-off
+     lock does not refuse it. Someone who has lost access to the project gets
+     "not found" instead.
+157. **A repeat photo must be the same picture.** After a lost reply the phone
+     uploads the photo again; the server compares the picture's fingerprint
+     with the one on file, keeps the first and deletes the repeat upload. A
+     different picture under the same id is refused.
+158. **Edits and deletes carry no operation id** in this increment; how a
+     phone's offline edit meets someone else's change is increment 30.

@@ -13,6 +13,7 @@ import type {
   RegisterBody,
 } from "@/lib/photoQueue/process"
 import { useSync } from "@/lib/sync/context"
+import { OPERATION_HEADER } from "@/lib/sync/upload"
 import { extractErrorMessage } from "@/utils"
 
 /*
@@ -69,10 +70,13 @@ export function apiPhotoDeps(
     },
     put: (url, file, contentType) =>
       putToS3(url, file, contentType, () => undefined),
-    async register(body: RegisterBody) {
-      const data = (await PhotosService.registerPhoto({ body })).data as
-        | { id: number }
-        | undefined
+    async register(body: RegisterBody, operationId: string) {
+      const data = (
+        await PhotosService.registerPhoto({
+          body,
+          headers: { [OPERATION_HEADER]: operationId },
+        })
+      ).data as { id: number } | undefined
       if (!data) throw new Error("The photo was not saved.")
       return data
     },
