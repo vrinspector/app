@@ -1187,6 +1187,85 @@ const itpRoutes = registerItpRoutes({
   packUrl: SAMPLE_PACK_URL,
 })
 
+// --- Offline changes to review (increment 30) ------------------------------
+
+// One sample: a finding two inspectors changed with no signal. Built on
+// first use from the seed, so it names a real sample finding.
+type DemoConflict = Record<string, unknown> & {
+  id: number
+  project_id: number
+  status: string
+}
+let demoConflicts: DemoConflict[] | null = null
+function conflicts(): DemoConflict[] {
+  if (demoConflicts) return demoConflicts
+  demoConflicts = []
+  const finding = db.findings[0]
+  const inspection = finding
+    ? db.inspections.find((i) => i.id === finding.inspection_id)
+    : undefined
+  if (finding && inspection) {
+    const hour = 60 * 60 * 1000
+    demoConflicts.push({
+      id: 1,
+      public_id: "00000000-0000-4000-8000-000000000301",
+      project_id: inspection.project_id,
+      table_name: "findings",
+      row_id: finding.id,
+      operation: "edit",
+      reason: "changed",
+      label: `Finding “${finding.title}”`,
+      base_version: 1,
+      server_version: 2,
+      server_values: { priority: finding.priority },
+      server_by: "owner@example.com",
+      server_at: new Date(Date.now() - 3 * hour).toISOString(),
+      offline_values: {
+        priority: finding.priority === "high" ? "low" : "high",
+      },
+      offline_by: "inspector@example.com",
+      offline_at: new Date(Date.now() - 2 * hour).toISOString(),
+      received_at: new Date(Date.now() - hour).toISOString(),
+      status: "open",
+      resolution: null,
+      resolution_note: null,
+      resolved_by: null,
+      resolved_at: null,
+      can_use_offline: true,
+    })
+  }
+  return demoConflicts
+}
+on("GET", "/projects/{project_id}/sync-conflicts", ({ params, query }) => {
+  const id = num(params[0])
+  find(db.projects, id, "Project")
+  const state = query.get("state") ?? "open"
+  return conflicts().filter(
+    (c) => c.project_id === id && (state === "all" || c.status === state),
+  )
+})
+on("POST", "/sync-conflicts/{conflict_id}/resolve", ({ params, body }) => {
+  const row = find(conflicts(), num(params[0]), "Conflict")
+  if (row.status !== "open") {
+    throw new HttpError(409, "This conflict was already settled")
+  }
+  const keep = (body as { keep?: string } | undefined)?.keep
+  if (keep === "offline") {
+    const finding = db.findings.find((f) => f.id === row.row_id)
+    if (finding) {
+      Object.assign(finding, row.offline_values, { updated_at: stamp() })
+    }
+  }
+  Object.assign(row, {
+    status: "resolved",
+    resolution: keep === "offline" ? "used_offline" : "kept_server",
+    resolved_by: "inspector@example.com",
+    resolved_at: stamp(),
+    can_use_offline: false,
+  })
+  return row
+})
+
 // --- Public ITP generator, no account (increment 17) -----------------------
 registerGeneratorRoutes({
   on,

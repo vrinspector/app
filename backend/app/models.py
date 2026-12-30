@@ -78,6 +78,11 @@ def _created_at_column() -> Column[datetime]:
     return Column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
 
 
+def _row_version_column() -> Column[int]:
+    """Increment 30: moved on by a database trigger on every change."""
+    return Column(Integer, nullable=False, server_default=text("1"))
+
+
 def _updated_at_column() -> Column[datetime]:
     return Column(
         DateTime(timezone=True),
@@ -264,6 +269,10 @@ class Inspection(SQLModel, table=True):
     )
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
     updated_at: datetime | None = Field(default=None, sa_column=_updated_at_column())
+    # Increment 30: the server's version of this row (a trigger moves it on
+    # with every change) and who last changed it through an edit route.
+    row_version: int = Field(default=1, sa_column=_row_version_column())
+    updated_by: str | None = Field(default=None, sa_column=Column(String(255)))
 
     project: Project | None = Relationship(back_populates="inspections")
     findings: list[Finding] = Relationship(
@@ -327,6 +336,10 @@ class Finding(SQLModel, table=True):
     )
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
     updated_at: datetime | None = Field(default=None, sa_column=_updated_at_column())
+    # Increment 30: the server's version of this row (a trigger moves it on
+    # with every change) and who last changed it through an edit route.
+    row_version: int = Field(default=1, sa_column=_row_version_column())
+    updated_by: str | None = Field(default=None, sa_column=Column(String(255)))
 
     inspection: Inspection | None = Relationship(back_populates="findings")
     pins: list[InspectionPin] = Relationship(back_populates="finding")
@@ -552,6 +565,10 @@ class InspectionPin(SQLModel, table=True):
     )
     created_by: str | None = Field(default=None, sa_column=Column(String(255)))
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
+    # Increment 30: the server's version of this row (a trigger moves it on
+    # with every change) and who last changed it through an edit route.
+    row_version: int = Field(default=1, sa_column=_row_version_column())
+    updated_by: str | None = Field(default=None, sa_column=Column(String(255)))
     # Block 9.5: the ITP item this pin marks on the drawing (the drawing-anchored
     # hold point). Detached, not deleted, when the item goes.
     itp_item_id: int | None = Field(
@@ -885,6 +902,10 @@ class ItpItem(SQLModel, table=True):
     )
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
     updated_at: datetime | None = Field(default=None, sa_column=_updated_at_column())
+    # Increment 30: the server's version of this row (a trigger moves it on
+    # with every change) and who last changed it through an edit route.
+    row_version: int = Field(default=1, sa_column=_row_version_column())
+    updated_by: str | None = Field(default=None, sa_column=Column(String(255)))
 
 
 class SignoffRole(SQLModel, table=True):
@@ -1480,6 +1501,102 @@ class ClientOperation(SQLModel, table=True):
     created_at: datetime | None = Field(default=None, sa_column=_created_at_column())
 
 
+# Tables a phone edits offline (increment 30): each has ``row_version``.
+CONFLICT_TABLES = ("inspections", "findings", "inspection_pins", "itp_items")
+CONFLICT_REASONS = ("changed", "signed", "superseded")
+CONFLICT_RESOLUTIONS = ("kept_server", "used_offline")
+
+
+class SyncConflict(SQLModel, table=True):
+    """An offline change the server did not apply (rebuild increment 30).
+
+    A phone sends every offline edit with the version of the row it was made
+    against (``If-Match``). When the server's row has moved on since, and the
+    edit would set something different, nothing is merged: the server's
+    values and the offline values are both kept here, with who made each and
+    when, until someone on the project chooses one. ``reason`` says why it
+    was held: ``changed`` (someone else changed it first), ``signed`` (it was
+    signed or signed off meanwhile) or ``superseded`` (its drawing was
+    replaced by a new revision). A line with an open conflict takes no
+    signature. ``row_id`` names the row in ``table_name``; no foreign key, so
+    the record outlives the row.
+    """
+
+    __tablename__ = "sync_conflicts"
+    __table_args__ = (
+        CheckConstraint(
+            "table_name IN ('inspections', 'findings', 'inspection_pins', 'itp_items')",
+            name="ck_sync_conflicts_table",
+        ),
+        CheckConstraint(
+            "operation IN ('edit', 'delete')", name="ck_sync_conflicts_operation"
+        ),
+        CheckConstraint(
+            "reason IN ('changed', 'signed', 'superseded')",
+            name="ck_sync_conflicts_reason",
+        ),
+        CheckConstraint(
+            "status IN ('open', 'resolved')", name="ck_sync_conflicts_status"
+        ),
+        CheckConstraint(
+            "(status = 'open' AND resolution IS NULL AND resolved_at IS NULL) OR "
+            "(status = 'resolved' AND resolution IN ('kept_server', 'used_offline') "
+            "AND resolved_at IS NOT NULL)",
+            name="ck_sync_conflicts_resolution",
+        ),
+        Index("ix_sync_conflicts_project_status", "project_id", "status"),
+        Index("ix_sync_conflicts_row", "table_name", "row_id"),
+    )
+
+    id: int | None = Field(default=None, sa_column=_pk_column())
+    public_id: uuid.UUID | None = Field(default=None, sa_column=_public_id_column())
+    project_id: int = Field(
+        sa_column=Column(
+            Integer, ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+        )
+    )
+    table_name: str = Field(sa_column=Column(String(30), nullable=False))
+    row_id: int = Field(sa_column=Column(Integer, nullable=False))
+    operation: str = Field(sa_column=Column(String(10), nullable=False))
+    reason: str = Field(sa_column=Column(String(20), nullable=False))
+    # What the record is called on screen ("Finding “Crack at C4”").
+    label: str | None = Field(default=None, sa_column=Column(String(255)))
+    base_version: int | None = Field(default=None, sa_column=Column(Integer))
+    server_version: int | None = Field(default=None, sa_column=Column(Integer))
+    server_values: dict[str, Any] = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False)
+    )
+    server_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    server_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    offline_values: dict[str, Any] = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False)
+    )
+    offline_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    offline_by_sub: str = Field(sa_column=Column(String(255), nullable=False))
+    offline_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+    received_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(
+            DateTime(timezone=True), nullable=False, server_default=text("now()")
+        ),
+    )
+    status: str = Field(
+        default="open",
+        sa_column=Column(String(20), nullable=False, server_default=text("'open'")),
+    )
+    resolution: str | None = Field(default=None, sa_column=Column(String(20)))
+    resolution_note: str | None = Field(default=None, sa_column=Column(Text))
+    resolved_by: str | None = Field(default=None, sa_column=Column(String(255)))
+    resolved_by_sub: str | None = Field(default=None, sa_column=Column(String(255)))
+    resolved_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True))
+    )
+
+
 class ItpItemComment(SQLModel, table=True):
     """A dated comment on an ITP line (increment 25, decision C).
 
@@ -1541,10 +1658,46 @@ DOMAIN_TABLES: tuple[str, ...] = (
     "inspection_amendments",
     "itp_item_comments",
     "client_operations",
+    "sync_conflicts",
 )
 
 
 # --- API-only schemas -------------------------------------------------------
+
+
+class SyncConflictPublic(SQLModel):
+    """An offline change kept for review (increment 30)."""
+
+    id: int
+    public_id: uuid.UUID
+    project_id: int
+    table_name: str
+    row_id: int
+    operation: str
+    reason: str
+    label: str | None
+    base_version: int | None
+    server_version: int | None
+    server_values: dict[str, Any]
+    server_by: str | None
+    server_at: datetime | None
+    offline_values: dict[str, Any]
+    offline_by: str | None
+    offline_at: datetime | None
+    received_at: datetime
+    status: str
+    resolution: str | None
+    resolution_note: str | None
+    resolved_by: str | None
+    resolved_at: datetime | None
+    # Whether "Use the offline value" can be chosen (a signed record or a
+    # replaced drawing can only be noted; change the current one instead).
+    can_use_offline: bool = False
+
+
+class SyncConflictResolve(SQLModel):
+    keep: Literal["server", "offline"]
+    note: str | None = Field(default=None, max_length=2000)
 
 
 # Generic message
@@ -1755,6 +1908,8 @@ class InspectionPublic(SQLModel):
     signed_off_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    # Increment 30: send it back as ``If-Match`` to change this version only.
+    row_version: int = 1
 
     @classmethod
     def from_inspection(cls, inspection: Inspection) -> InspectionPublic:
@@ -1808,6 +1963,8 @@ class FindingPublic(SQLModel):
     ai_suggestion_id: int | None = None
     created_at: datetime
     updated_at: datetime
+    # Increment 30: send it back as ``If-Match`` to change this version only.
+    row_version: int = 1
 
 
 class PhotoPresignRequest(SQLModel):
@@ -2172,6 +2329,8 @@ class PinPublic(SQLModel):
     position_check: bool = False
     position_confirmed_by: str | None = None
     position_confirmed_at: datetime | None = None
+    # Increment 30: send it back as ``If-Match`` to change this version only.
+    row_version: int = 1
 
 
 class DashboardSummary(SQLModel):
@@ -2559,6 +2718,12 @@ class ItpItemPublic(SQLModel):
     # back when signing in the app; a changed line is refused.
     result_recorded_by: str | None = None
     review_digest: str | None = None
+    # Increment 30: send ``row_version`` back as ``If-Match`` to change this
+    # version only. ``open_conflicts``: offline changes to this line that
+    # disagree with it and wait for someone to choose; no signature is taken
+    # on the line until they are settled.
+    row_version: int = 1
+    open_conflicts: int = 0
 
 
 class ProjectItpSummary(SQLModel):

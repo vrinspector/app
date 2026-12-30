@@ -55,6 +55,7 @@ from app.models import (
     ProjectItpPublic,
     ProjectItpSummary,
     SignoffRole,
+    SyncConflict,
 )
 
 
@@ -73,6 +74,9 @@ class ItemState:
     # Increment 24: the verified photos themselves (id order), for the review
     # snapshot a signer signs against.
     evidence: list[Photo] = field(default_factory=list)
+    # Increment 30: offline changes to this line kept for review. A line with
+    # one takes no signature, so a hold point waits for the decision.
+    open_conflicts: int = 0
 
     @property
     def missing_roles(self) -> list[SignoffRole]:
@@ -182,6 +186,12 @@ class ItpState:
             reasons.append(
                 f"{bad} passed line{'s' if bad != 1 else ''} with a missing or "
                 "out-of-range reading — enter the reading or approve an exception"
+            )
+        held = sum(1 for s in self.items if s.open_conflicts)
+        if held:
+            reasons.append(
+                f"{held} line{'s' if held != 1 else ''} with an offline change "
+                "waiting for the project team to choose which version stands"
             )
         for hold in self.open_holds:
             waiting = ", ".join(r.role_name for r in hold.missing_roles)
@@ -299,6 +309,18 @@ def load_itp_states(db: Session, itps: Iterable[ProjectItp]) -> list[ItpState]:
                     drawing_revision=drawing.revision,
                 )
             )
+
+    if item_ids:
+        held = db.exec(
+            select(col(SyncConflict.row_id), func.count(col(SyncConflict.id)))
+            .where(SyncConflict.table_name == "itp_items")
+            .where(SyncConflict.status == "open")
+            .where(col(SyncConflict.row_id).in_(item_ids))
+            .group_by(col(SyncConflict.row_id))
+        ).all()
+        for row_id, count in held:
+            if row_id in by_item:
+                by_item[row_id].open_conflicts = int(count)
 
     signatures = db.exec(
         select(ItpSignature)
@@ -457,6 +479,8 @@ def item_public(state: ItemState) -> ItpItemPublic:
         pins=state.pins,
         result_recorded_by=item.result_recorded_by,
         review_digest=line_digest(state),
+        row_version=item.row_version,
+        open_conflicts=state.open_conflicts,
     )
 
 

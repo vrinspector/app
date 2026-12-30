@@ -32,14 +32,25 @@
  * once, or a retry after this device failed to note the answer all get the
  * same record back; nothing is created twice and its children attach once.
  *
+ * Conflicts are never silent (increment 30): every edit and deletion is sent
+ * with the `row_version` of the copy it was made on (`If-Match`) and when it
+ * was made (`X-Changed-At`). The server applies it only to that version; if
+ * the record changed since (or was signed, or its drawing replaced), nothing
+ * is applied or merged and the server keeps both versions for the project
+ * team (409 with `X-Sync-Conflict`). The history records that as "held". A
+ * device's own earlier edits to the same row are not a conflict: the version
+ * each one produced is noted (`row_versions`) and the next edit is sent
+ * against it.
+ *
  * Outcomes per change (increment 19 records each one in the sync history,
  * `sync_audit`, through `UploadStore.record`):
  *  - 2xx (or 404 on a delete: already gone) → done ("applied").
- *  - Last write wins: before an edit of a finding or inspection is sent, the
- *    queue reads the server's current row. If someone changed it after this
- *    device's copy was taken (its `updated_at` moved on), the edit is still
- *    applied — the later change wins — but the history keeps the server's
- *    values it replaced ("overwrote"), so nothing is lost silently.
+ *  - 409 with `X-Sync-Conflict` → "held": kept on the server for review.
+ *  - Last write wins, only for an edit queued before increment 30 (no
+ *    `row_version` was kept with it): the queue reads the server's current
+ *    row first; if someone changed it after this device's copy was taken,
+ *    the edit is still applied but the history keeps the server's values it
+ *    replaced ("overwrote").
  *  - Network failure, 401, 408, 425, 429, 5xx → thrown: PowerSync keeps the
  *    queue and retries later (after refreshing the token on 401).
  *  - Any other 4xx (validation, 403 role, 404 object-hiding, 409 locked) →
@@ -79,17 +90,29 @@ export interface ApiRequest {
    * create, so the server returns the first result instead of a second row.
    */
   operationId?: string
+  /** Sent as `If-Match` (increment 30): the version this change was made on. */
+  ifMatch?: number
+  /** Sent as `X-Changed-At`: when the change was made on the device. */
+  changedAt?: string
 }
+
+/** Request header names (increment 30). */
+export const IF_MATCH_HEADER = "If-Match"
+export const CHANGED_AT_HEADER = "X-Changed-At"
+/** Response header naming the conflict the server kept the change in. */
+export const CONFLICT_HEADER = "X-Sync-Conflict"
 
 export interface ApiResponse {
   status: number
   body?: unknown
+  /** `X-Sync-Conflict`: the change was kept on the server for review. */
+  conflictId?: string
 }
 
 /** Sends one request; throws only when the request could not be made. */
 export type Transport = (request: ApiRequest) => Promise<ApiResponse>
 
-export type AuditOutcome = "applied" | "overwrote" | "refused"
+export type AuditOutcome = "applied" | "overwrote" | "refused" | "held"
 
 /** One line of the sync history (increment 19). */
 export interface AuditRecord {
@@ -109,6 +132,21 @@ export interface UploadStore {
   reject(change: QueuedChange, status: number, detail: string): Promise<void>
   /** Adds a line to the sync history. */
   record?(entry: AuditRecord): Promise<void>
+  /**
+   * Increment 30: the version this device's own earlier edits moved a row on
+   * to, from the version its copy had (`base`); undefined if none.
+   */
+  versionAfter?(
+    table: string,
+    id: string,
+    base: number,
+  ): Promise<number | undefined>
+  noteVersion?(
+    table: string,
+    id: string,
+    base: number,
+    next: number,
+  ): Promise<void>
 }
 
 /** Thrown to make PowerSync keep the queue and try again later. */
@@ -474,6 +512,34 @@ async function refuse(
   return "rejected"
 }
 
+/** Tables whose rows carry `row_version` (increment 30). */
+export const VERSIONED_TABLES = new Set([
+  "inspections",
+  "findings",
+  "inspection_pins",
+  "itp_items",
+])
+
+/** The `row_version` this change was made against, if it was kept. */
+export function baseVersion(change: QueuedChange): number | undefined {
+  if (change.op === "PUT" || !VERSIONED_TABLES.has(change.table))
+    return undefined
+  const raw = change.previousValues?.row_version
+  if (raw === null || raw === undefined || raw === "") return undefined
+  const value = Number(raw)
+  return Number.isInteger(value) && value > 0 ? value : undefined
+}
+
+function returnedVersion(body: unknown): number | undefined {
+  const value = (body as { row_version?: unknown } | undefined)?.row_version
+  return typeof value === "number" && Number.isInteger(value)
+    ? value
+    : undefined
+}
+
+export const HELD_DETAIL =
+  "Changed on the server since this device's copy was taken — not applied. Both versions are kept for the project team to choose."
+
 /**
  * Sends one queued change. Resolves "done" or "rejected"; throws
  * `RetryUpload` when the whole queue should wait and try again.
@@ -492,8 +558,16 @@ export async function uploadChange(
     }
     throw error
   }
+  const base = baseVersion(change)
+  let version: number | undefined
+  let changedAt: string | undefined
+  if (base !== undefined) {
+    version =
+      (await store.versionAfter?.(change.table, change.id, base)) ?? base
+    changedAt = parseQueuedAt(change.metadata)
+  }
   let replaced: Record<string, unknown> | undefined
-  if (store.record && requests.length > 0) {
+  if (base === undefined && store.record && requests.length > 0) {
     try {
       replaced = await replacedServerValues(
         change,
@@ -520,6 +594,10 @@ export async function uploadChange(
     ) {
       continue
     }
+    if (version !== undefined) {
+      request.ifMatch = version
+      if (changedAt) request.changedAt = changedAt
+    }
     let response: ApiResponse
     try {
       response = await transport(request)
@@ -540,11 +618,28 @@ export async function uploadChange(
           String(created),
         )
       }
+      if (version !== undefined && base !== undefined) {
+        const next = returnedVersion(response.body)
+        if (next !== undefined && next !== version) {
+          version = next
+          await store.noteVersion?.(change.table, change.id, base, next)
+        }
+      }
       continue
     }
     if (status === 404 && request.method === "DELETE") continue
     if (RETRY_STATUSES.has(status) || status >= 500) {
       throw new RetryUpload(detailOf(response), status)
+    }
+    if (status === 409 && response.conflictId) {
+      await store.reject(change, status, detailOf(response))
+      await store.record?.({
+        change,
+        outcome: "held",
+        httpStatus: status,
+        detail: detailOf(response) || HELD_DETAIL,
+      })
+      return "rejected"
     }
     return refuse(change, store, status, detailOf(response))
   }
@@ -561,4 +656,15 @@ export async function uploadChange(
       : { change, outcome: "applied", httpStatus: lastStatus, detail: "" },
   )
   return "done"
+}
+
+/** When the change was made (`_metadata.queued_at`), if it was kept. */
+function parseQueuedAt(metadata: string | undefined): string | undefined {
+  if (!metadata) return undefined
+  try {
+    const value = (JSON.parse(metadata) as { queued_at?: unknown }).queued_at
+    return typeof value === "string" ? value : undefined
+  } catch {
+    return undefined
+  }
 }

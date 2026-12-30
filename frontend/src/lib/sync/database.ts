@@ -62,6 +62,16 @@ export async function restartSync(): Promise<void> {
 }
 
 /**
+ * Increment 30: clears the local copy even when this page has not opened it
+ * yet (a copy left by the last person on a shared tablet).
+ */
+export async function wipeOfflineDatabase(): Promise<void> {
+  const db = await offlineDatabase()
+  activeConnector = null
+  await db.disconnectAndClear()
+}
+
+/**
  * Signing out removes the local copy, including anything not yet uploaded:
  * a shared tablet must not hand the next person someone else's projects.
  * The sign-out menu warns first when changes are still waiting (increment 19).

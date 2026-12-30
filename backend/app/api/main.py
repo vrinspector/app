@@ -14,6 +14,7 @@ from app.api.routes import (
     public_itp,
     reports,
     signoff,
+    sync_conflicts,
     users,
     utils,
     weather,
@@ -45,3 +46,5 @@ api_router.include_router(signoff.router)
 api_router.include_router(ai.router)
 # Increment 17 — Block 10D public ITP generator (no account; rate-limited)
 api_router.include_router(public_itp.router)
+# Increment 30: offline changes kept for review
+api_router.include_router(sync_conflicts.router)

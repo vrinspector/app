@@ -167,6 +167,13 @@ def _where(
     item = line.item
     if any(s.signoff_role_id == role_id for s in line.signatures):
         return "signed", None
+    if line.open_conflicts:
+        # Increment 30: a release waits until the disagreement is settled.
+        return (
+            "waiting",
+            "A change made offline disagrees with this line — waiting for the "
+            "project team to choose which one stands",
+        )
     if line.blocked_by is not None:
         return (
             "waiting",

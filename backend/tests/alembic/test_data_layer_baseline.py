@@ -26,7 +26,8 @@ BASELINE_REVISION = "b7d3e9a1c204"
 # The revision before the baseline: downgrading to it removes every domain table.
 PRE_BASELINE_REVISION = "3f1c2d9a8b70"
 # Head of the chain (later increments add tables on top of the baseline).
-HEAD_REVISION = "c9f4e7a2b318"
+HEAD_REVISION = "d2a8f6c1e947"
+OPERATIONS_REVISION = "c9f4e7a2b318"
 # The measurement revision (increment 26), just below head.
 MEASUREMENT_REVISION = "b6e1d4f9a207"
 # The closed-records revision (increment 25), just below head.
@@ -1273,5 +1274,58 @@ def test_client_operation_migration_is_additive_and_guarded(legacy_db: str) -> N
         )
         == 0
     )
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+
+
+def test_offline_conflict_migration_is_additive_and_guarded(legacy_db: str) -> None:
+    """Increment 30: row versions start at 1 and only the server moves them on;
+    kept conflicts block the downgrade."""
+    assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
+    assert _material_diffs(legacy_db) == []
+    for table in ("inspections", "findings", "inspection_pins", "itp_items"):
+        columns = _columns(legacy_db, table)
+        assert columns["row_version"]["nullable"] is False
+        assert "updated_by" in columns
+    engine = create_engine(legacy_db, isolation_level="AUTOCOMMIT")
+    try:
+        with engine.connect() as conn:
+            row = conn.exec_driver_sql(
+                "SELECT id, row_version FROM inspections ORDER BY id LIMIT 1"
+            ).one()
+            assert row.row_version == 1
+            # Whatever an update sets, the version moves on by one.
+            conn.exec_driver_sql(
+                f"UPDATE inspections SET notes = 'x', row_version = 99 "
+                f"WHERE id = {row.id}"
+            )
+            after = conn.exec_driver_sql(
+                f"SELECT row_version FROM inspections WHERE id = {row.id}"
+            ).scalar()
+            assert after == 2
+            project = conn.exec_driver_sql("SELECT id FROM projects LIMIT 1").scalar()
+            conn.exec_driver_sql(
+                "INSERT INTO sync_conflicts (project_id, table_name, row_id, "
+                "operation, reason, server_values, offline_values, offline_by_sub) "
+                f"VALUES ({project}, 'inspections', {row.id}, 'edit', 'changed', "
+                "'{}', '{}', 'auth0|a')"
+            )
+            with pytest.raises(IntegrityError, match="ck_sync_conflicts_table"):
+                conn.exec_driver_sql(
+                    "INSERT INTO sync_conflicts (project_id, table_name, row_id, "
+                    "operation, reason, server_values, offline_values, "
+                    f"offline_by_sub) VALUES ({project}, 'photos', 1, 'edit', "
+                    "'changed', '{}', '{}', 'auth0|a')"
+                )
+            result = run_alembic(legacy_db, "downgrade", OPERATIONS_REVISION)
+            assert result.returncode != 0
+            assert "Refusing to downgrade d2a8f6c1e947" in (
+                result.stderr + result.stdout
+            )
+            conn.exec_driver_sql("DELETE FROM sync_conflicts")
+    finally:
+        engine.dispose()
+    assert run_alembic(legacy_db, "downgrade", OPERATIONS_REVISION).returncode == 0
+    assert "row_version" not in _columns(legacy_db, "inspections")
     assert run_alembic(legacy_db, "upgrade", "head").returncode == 0
     assert _material_diffs(legacy_db) == []

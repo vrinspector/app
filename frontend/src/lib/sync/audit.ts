@@ -74,7 +74,9 @@ function parseObject(value: string | null): Record<string, unknown> {
 }
 
 function asOutcome(value: string | null): AuditOutcome {
-  return value === "overwrote" || value === "refused" ? value : "applied"
+  return value === "overwrote" || value === "refused" || value === "held"
+    ? value
+    : "applied"
 }
 
 export function toAuditEntry(row: AuditRow): AuditEntry {
@@ -91,6 +93,8 @@ export function toAuditEntry(row: AuditRow): AuditEntry {
   let result: string
   if (outcome === "refused") {
     result = `Not accepted by the server: ${row.detail || "no reason given"}. The server's version is shown instead.`
+  } else if (outcome === "held") {
+    result = `Not applied: ${row.detail || "the server's copy had changed"}. Both versions are kept on the server, and a project owner chooses which one stands (project page, “Offline changes to review”).`
   } else if (outcome === "overwrote") {
     result =
       "Uploaded. Someone had changed it on the server in the meantime; this device's change was later, so it replaced theirs (last change wins)."

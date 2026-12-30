@@ -65,7 +65,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import aliased
 from sqlmodel import Session, col, select
 
-from app.api import operations
+from app.api import conflicts, operations
 from app.api.authz import (
     WRITE_ROLES,
     current_email,
@@ -76,6 +76,7 @@ from app.api.authz import (
     get_authorized_project,
     not_found,
 )
+from app.api.conflicts import ChangedAtHeader, IfMatchHeader
 from app.api.deps import CurrentUser, SessionDep
 from app.api.operations import OperationIdHeader
 from app.api.records import (
@@ -556,9 +557,24 @@ def read_pin(pin_id: int, session: SessionDep, current_user: CurrentUser) -> Any
     return pin_public(session, pin)
 
 
+def _pin_target(pin: InspectionPin, drawing: Drawing) -> conflicts.Target:
+    name = pin.tag_number or pin.label or f"#{pin.id}"
+    return conflicts.Target(
+        table="inspection_pins",
+        row=pin,
+        project_id=drawing.project_id,
+        label=f"Pin {name} on “{drawing.title}”",
+    )
+
+
 @router.put("/pins/{pin_id}", response_model=PinPublic)
 def update_pin(
-    pin_id: int, payload: PinUpdate, session: SessionDep, current_user: CurrentUser
+    pin_id: int,
+    payload: PinUpdate,
+    session: SessionDep,
+    current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
 ) -> Any:
     pin, drawing = get_authorized_pin(session, pin_id, current_user, roles=WRITE_ROLES)
     # ``finding_id: null`` / ``itp_item_id: null`` unlink the pin; other
@@ -569,18 +585,42 @@ def update_pin(
     confirmed = bool(updates.pop("position_confirmed", False))
     if not updates and not confirmed:
         raise _no_fields()
-    ensure_current_revision(drawing)
+    # Increment 30: an offline move or edit is applied only to the version it
+    # was made against, on the current revision; otherwise it is kept.
+    edit = conflicts.offline_edit(if_match, changed_at)
+    pin = conflicts.lock_row(session, pin)
+    target = _pin_target(pin, drawing)
     relinking = any(
         key in updates and updates[key] != getattr(pin, key)
         for key in ("finding_id", "itp_item_id")
     )
-    ensure_pin_changeable(
-        session,
-        pin,
-        finding_id=updates.get("finding_id"),
-        itp_item_id=updates.get("itp_item_id"),
-        relinking=relinking,
-    )
+    if (
+        not conflicts.guarded(
+            session,
+            target,
+            updates,
+            edit,
+            current_user,
+            lambda: ensure_current_revision(drawing),
+            reason="superseded",
+        )
+        or not conflicts.guarded(
+            session,
+            target,
+            updates,
+            edit,
+            current_user,
+            lambda: ensure_pin_changeable(
+                session,
+                pin,
+                finding_id=updates.get("finding_id"),
+                itp_item_id=updates.get("itp_item_id"),
+                relinking=relinking,
+            ),
+        )
+        or not conflicts.check(session, target, updates, edit, current_user)
+    ):
+        return pin_public(session, pin)
     moved = bool({"x_pct", "y_pct", "page_number"} & updates.keys())
     if (moved or confirmed) and pin.position_check:
         # Increment 14.5: a carried pin is settled once someone confirms it
@@ -593,6 +633,7 @@ def update_pin(
     if updates.get("itp_item_id") is not None:
         ensure_itp_item_in_project(session, updates["itp_item_id"], drawing.project_id)
     pin.sqlmodel_update(updates)
+    conflicts.stamp(pin, current_user)
     session.add(pin)
     session.commit()
     session.refresh(pin)
@@ -600,9 +641,34 @@ def update_pin(
 
 
 @router.delete("/pins/{pin_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_pin(pin_id: int, session: SessionDep, current_user: CurrentUser) -> None:
+def delete_pin(
+    pin_id: int,
+    session: SessionDep,
+    current_user: CurrentUser,
+    if_match: IfMatchHeader = None,
+    changed_at: ChangedAtHeader = None,
+) -> None:
     pin, drawing = get_authorized_pin(session, pin_id, current_user, roles=WRITE_ROLES)
-    ensure_current_revision(drawing)
-    ensure_pin_changeable(session, pin, deleting=True)
+    edit = conflicts.offline_edit(if_match, changed_at)
+    pin = conflicts.lock_row(session, pin)
+    target = _pin_target(pin, drawing)
+    conflicts.guarded(
+        session,
+        target,
+        None,
+        edit,
+        current_user,
+        lambda: ensure_current_revision(drawing),
+        reason="superseded",
+    )
+    conflicts.guarded(
+        session,
+        target,
+        None,
+        edit,
+        current_user,
+        lambda: ensure_pin_changeable(session, pin, deleting=True),
+    )
+    conflicts.check_delete(session, target, edit, current_user)
     session.delete(pin)
     session.commit()

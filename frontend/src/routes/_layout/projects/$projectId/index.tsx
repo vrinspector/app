@@ -32,6 +32,7 @@ import { AreasSection } from "@/components/Itps/AreasSection"
 import { ItpsSection } from "@/components/Itps/ItpsSection"
 import { MembersSection } from "@/components/Members/MembersSection"
 import { ProjectFormDialog } from "@/components/Projects/ProjectFormDialog"
+import { SyncConflictsSection } from "@/components/Sync/SyncConflictsSection"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -241,6 +242,8 @@ function ProjectBody({ project }: { project: ProjectPublic }) {
           {project.created_by ? <Muted> by {project.created_by}</Muted> : null}
         </dd>
       </dl>
+
+      <SyncConflictsSection projectId={project.id} canManage={canManage} />
 
       <InspectionsSection
         projectId={project.id}

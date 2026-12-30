@@ -485,6 +485,17 @@ export function ItpItemRow({
           canComment={signed && who.canWrite}
         />
 
+        {item.open_conflicts ? (
+          <p
+            className="rounded-md border border-l-4 border-l-vri-copper p-2 text-sm"
+            data-testid="itp-item-conflict"
+          >
+            A change made offline disagrees with this line. It cannot be signed
+            until a project owner chooses which version stands (project page,
+            “Offline changes to review”).
+          </p>
+        ) : null}
+
         {item.required_roles.length ? (
           <ul
             className="flex flex-col gap-1.5 text-sm"
@@ -549,7 +560,11 @@ export function ItpItemRow({
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={!ready || signedRoleIds.has(role.id)}
+                      disabled={
+                        !ready ||
+                        signedRoleIds.has(role.id) ||
+                        Boolean(item.open_conflicts)
+                      }
                       title={
                         ready
                           ? undefined

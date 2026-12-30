@@ -115,7 +115,8 @@ export function SyncIndicator() {
   const [open, setOpen] = useState(false)
   const summary = summarizeSync(snapshot, photos)
   if (summary.tone === "hidden") return null
-  const attention = snapshot.refused + snapshot.overwritten + photos.failed
+  const attention =
+    snapshot.refused + snapshot.overwritten + snapshot.held + photos.failed
 
   return (
     <>
@@ -205,6 +206,7 @@ export function SyncPanel({ open, onOpenChange }: SyncPanelProps) {
     snapshot.pending,
     snapshot.refused,
     snapshot.overwritten,
+    snapshot.held,
     photos.items.length,
     photos.failed,
   ])
@@ -388,7 +390,8 @@ export function SyncHistory({ entries }: { entries: AuditEntry[] | null }) {
             "list-none rounded-md border p-2 text-sm",
             entry.outcome === "refused" &&
               "border-l-4 border-l-status-critical-fg",
-            entry.outcome === "overwrote" && "border-l-4 border-l-vri-copper",
+            (entry.outcome === "overwrote" || entry.outcome === "held") &&
+              "border-l-4 border-l-vri-copper",
           )}
           data-testid="sync-history-entry"
           data-outcome={entry.outcome}

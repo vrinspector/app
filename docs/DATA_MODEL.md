@@ -525,3 +525,36 @@ added; none is deleted automatically.
 
 Upgrade is additive and idempotent; no row changes. Downgrade refuses while
 any operation is on record.
+
+## Offline conflicts (increment 30, migration `d2a8f6c1e947`)
+
+`row_version` (integer NOT NULL, default 1) and `updated_by` (varchar(255),
+who last changed the row through an edit route) on `inspections`, `findings`,
+`inspection_pins` and `itp_items`. A `BEFORE UPDATE` trigger on each
+(`trg_<table>_row_version`, function `vri_bump_row_version`) moves
+`row_version` on by one with every update that changes the row, whatever the
+update sets it to: only the server sets it. Synced to devices.
+
+`sync_conflicts` — an offline edit the server did not apply because the row
+had moved on (or was signed, or its drawing replaced), with both versions.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id`, `public_id` | integer PK, uuid | As every table |
+| `project_id` | integer NOT NULL → projects (CASCADE) | |
+| `table_name` | varchar(30) NOT NULL | One of the four tables above (checked) |
+| `row_id` | integer NOT NULL | The record; no foreign key, so the conflict outlives it |
+| `operation` | varchar(10) NOT NULL | `edit` or `delete` |
+| `reason` | varchar(20) NOT NULL | `changed`, `signed` or `superseded` |
+| `label` | varchar(255) | What the record is called on screen |
+| `base_version` / `server_version` | integer | The version the device saw / the server had |
+| `server_values` / `offline_values` | jsonb NOT NULL | Same fields, both sides (`{"deleted": true}` for a deletion) |
+| `server_by`, `server_at` | varchar, timestamptz | Who last changed it on the server, when |
+| `offline_by`, `offline_by_sub`, `offline_at` | varchar, varchar NOT NULL, timestamptz | Who made the offline change; when, per the device (ignored if more than 10 minutes ahead of the server) |
+| `received_at` | timestamptz NOT NULL | |
+| `status` | varchar(20) NOT NULL | `open` or `resolved` |
+| `resolution` | varchar(20) | `kept_server` or `used_offline` (checked with `status`) |
+| `resolution_note`, `resolved_by`, `resolved_by_sub`, `resolved_at` | | Who chose, why, when |
+
+Upgrade is additive and idempotent; existing rows start at version 1.
+Downgrade refuses while any conflict is on record.
